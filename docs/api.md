@@ -6,8 +6,6 @@ Registration, login, JWT generation, and JWT verification middleware are impleme
 The Problem ownership schema and ownership enforcement are implemented.
 All Problem routes require a Bearer access token. Health, registration, and login
 remain public.
-Problem database operations still need broader testing; the examples describe
-what the current code accepts and returns.
 
 ## Register a user
 
@@ -244,8 +242,20 @@ Minimum body:
 
 Optional fields: `problemInfo.description`, `problemInfo.tags`,
 `userLearningInfo.whatILearned`, `userLearningInfo.whatIStruggledWith`, and
-`userLearningInfo.mistake`. Notes and mistakes are limited to 1,000 characters.
-Problem names must contain 3 to 100 characters.
+`userLearningInfo.mistake`. Each learning-text field allows up to 1,000 characters.
+Problem names must contain 3 to 100 characters after trimming.
+
+- `problemUrl` is a required absolute HTTP or HTTPS URL with a valid hostname.
+  Surrounding whitespace is trimmed before the 2,048-character limit is applied.
+  Any platform may use any valid host. Validation makes no network requests.
+- Omit `tags` to store `[]`, or send an array of up to 20 strings before deduplication.
+  Each trimmed tag must contain 1–50 characters and cannot contain a comma.
+  Exact duplicates collapse to the first occurrence. `[" DP ", "DP", "dp"]` stores `["DP", "dp"]`.
+- Both solved dates are required. Send a calendar date such as `2028-02-29` for
+  midnight UTC, or an ISO date-time with `Z` or an explicit offset, such as
+  `2028-02-29T05:30:00+05:30`. Numeric timestamps, local date-times and invalid
+  calendar dates return 400. Future dates are allowed. The last instant must be
+  on or after the first. Responses use UTC ISO strings with millisecond precision.
 
 Do not send `userId`. The service supplies the authenticated user's ID, satisfying
 the schema's required ObjectId field. Body-supplied ownership fields (`userId`,
@@ -256,8 +266,8 @@ server-assigned `userId` (illustrated below).
 Platforms: `leetcode`, `gfg`, `codechef`, `codeforces`, `other`.
 Difficulties: `easy`, `medium`, `hard`.
 
-Known limitation: creation always sets confidence to `3`, even if another value
-is supplied. Topic references are not implemented.
+Creation always sets confidence to `3` and ignores any supplied value.
+Topic references are not implemented.
 
 Response: **201 Created**
 
@@ -291,9 +301,9 @@ Response: **201 Created**
 Possible errors: **400** for schema validation, malformed JSON, or an invalid body
 shape; **500** for unexpected failures. After authentication, missing/unparsed or
 non-object bodies return `Invalid request body` with `errors: null`. An object
-such as `{}` proceeds to Mongoose and returns safe field-level validation errors.
-No global content-type enforcement was added. Creation otherwise retains its
-existing Mongoose schema validation and successful response.
+such as `{}` returns `Validation failed` with field details. CREATE validates
+URLs, tags and solved dates before insertion. Model validation also uses the
+standard field-error envelope.
 
 ## List problems
 
@@ -311,8 +321,8 @@ record. Client-supplied owner query parameters are rejected as unknown fields.
 | --- | --- |
 | `difficulty` | `easy`, `medium`, `hard` |
 | `platform` | One of the platforms listed above |
-| `tags` | Comma-separated tags; matches any listed tag |
-| `search` | Case-insensitive regular expression for the problem name |
+| `tags` | Up to 20 comma-separated entries. Matches any tag, case-sensitively. Entries follow CREATE trimming, length and deduplication rules. Empty entries return 400. |
+| `search` | Literal case-insensitive substring of the problem name, up to 100 characters after trimming. A blank value omits the search filter. Regex punctuation is ordinary text. |
 | `page` | Integer of at least 1; default 1 |
 | `limit` | Integer from 1 to 100; default 10 |
 | `sortBy` | `difficulty`, `confidence`, `firstSolvedAt`, `lastSolvedAt` |
@@ -348,9 +358,12 @@ the create response. This example shows an empty result:
 Possible errors: **400** for invalid or unknown query parameters; **500** for
 unexpected database/query failures.
 
-Known limitations: tag whitespace is not trimmed, search accepts raw regex,
-and page ordering has no unique tie-breaker. Invalid regex can fail at the
-database. These behaviors still need fixes and database regression tests.
+The default order is newest first (`createdAt` descending, then `_id` descending).
+Explicit sorts use `_id` in the requested direction to break ties. Ascending
+difficulty follows easy, medium, hard. The offset `(page - 1) * limit` must be
+a safe integer at most 100,000. For example, `page=1001&limit=100` is valid and
+`page=1002&limit=100` returns 400. A valid page past the results returns an empty
+array with the filtered totals.
 
 ## Get one problem
 

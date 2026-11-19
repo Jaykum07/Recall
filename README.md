@@ -17,7 +17,7 @@ to revisit problems, remember mistakes, and plan revisions.
 | JWT authentication | Token issuance and verification complete; all Problem routes require a Bearer token |
 | Private problems for each user | Authenticated ownership enforced across all Problem APIs |
 | Problem management | Backend APIs exist; editing is incomplete |
-| Search, filters, sorting, and pagination | Backend code exists; database results still need verification |
+| Search, filters, sorting, and pagination | Owner-scoped literal search, tag filtering, and deterministic pagination verified with isolated MongoDB |
 | Learning fields and mistakes | PATCH persists confidence, whatILearned, whatIStruggledWith, and mistake |
 | Revision tracking, goals, streaks, and dashboard | Planned |
 | Frontend | Basic React page only |

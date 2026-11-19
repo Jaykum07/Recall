@@ -115,4 +115,35 @@ test("Problem ownership schema in isolated MongoDB", {
     assert.deepEqual(await collection.findOne({ _id: legacyId }), legacyBefore);
     assert.equal(await collection.countDocuments({ userId: { $exists: false } }), 1);
   });
+
+  await t.test("direct model creates normalize content and reject invalid inputs without inserting", async () => {
+    const direct = (info, learning) => Problem.create({
+      userId: user._id, problemInfo: { ...problemData.problemInfo, ...info },
+      userLearningInfo: { ...problemData.userLearningInfo, ...learning },
+    });
+    const problem = await direct({ problemUrl: " http://example.com ", tags: [" A", "A", "a "] }, {
+      firstSolvedAt: "2028-02-29", lastSolvedAt: "2028-02-28T23:00:00-01:00",
+    });
+    const stored = await collection.findOne({ _id: problem._id });
+    assert.equal(stored.problemInfo.problemUrl, "http://example.com");
+    assert.deepEqual(stored.problemInfo.tags, ["A", "a"]);
+    assert.equal(stored.userLearningInfo.firstSolvedAt.toISOString(), "2028-02-29T00:00:00.000Z");
+    assert.deepEqual(stored.userLearningInfo.firstSolvedAt, stored.userLearningInfo.lastSolvedAt);
+    const before = await collection.countDocuments();
+    for (const problemUrl of ["file:///tmp/a", "/relative", "http://bad..host", "https://x/".padEnd(2049, "x")]) {
+      await assert.rejects(direct({ problemUrl }), { name: "ValidationError" });
+    }
+    for (const tags of ["scalar", null, [2], [" "], ["a,b"], ["x".repeat(51)], Array(21).fill("a")]) {
+      await assert.rejects(direct({ tags }), { name: "ValidationError" });
+    }
+    for (const firstSolvedAt of [undefined, null, 1234, "2025-02-29", "2025-01-01T09:00:00", "Jan 1 2025"]) {
+      await assert.rejects(direct({}, { firstSolvedAt }), { name: "ValidationError" });
+    }
+    await assert.rejects(direct({}, { lastSolvedAt: "2020-01-01" }), { name: "ValidationError" });
+    assert.equal(await collection.countDocuments(), before);
+    const edit = await Problem.findById(problem._id);
+    edit.userLearningInfo.firstSolvedAt = "2028-03-01";
+    await assert.rejects(edit.save(), { name: "ValidationError" });
+    assert.deepEqual(await collection.findOne({ _id: problem._id }), stored);
+  });
 });

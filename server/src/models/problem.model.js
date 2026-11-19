@@ -1,4 +1,11 @@
 import mongoose from "mongoose";
+import { problemTags, problemUrl, solvedDate } from "../validators/problem-fields.js";
+
+const solvedDateField = {
+  type: Date,
+  required: true,
+  set: (value) => value == null || value instanceof Date ? value : new Date(solvedDate.parse(value)),
+};
 
 const problemSchema = new mongoose.Schema(
     {
@@ -20,6 +27,8 @@ const problemSchema = new mongoose.Schema(
           type: String,
           required: true,
           trim: true,
+          cast: false,
+          validate: (value) => problemUrl.safeParse(value).success,
         },
         description: {
           type: String,
@@ -41,11 +50,14 @@ const problemSchema = new mongoose.Schema(
         //     ref: "Topic",
         //   },
         // ],
-        tags: [
-          {
-            type: String,
-          },
-        ],
+        tags: {
+          type: [{ type: String, cast: false, trim: true }],
+          required: true,
+          default: () => [],
+          set: (value) => problemTags.parse(value),
+          // In-place array edits bypass the setter on the array path.
+          validate: (tags) => problemTags.safeParse(tags).success && new Set(tags).size === tags.length,
+        },
       },
       userLearningInfo: {
         whatILearned: {
@@ -69,13 +81,13 @@ const problemSchema = new mongoose.Schema(
   
           maxlength: 1000,
         },
-        firstSolvedAt: {
-          type: Date,
-          required: true,
-        },
+        firstSolvedAt: solvedDateField,
         lastSolvedAt: {
-          type: Date,
-          required: true,
+          ...solvedDateField,
+          validate: function (last) {
+            const first = this.userLearningInfo?.firstSolvedAt;
+            return !first || last >= first;
+          },
         },
       },
     },

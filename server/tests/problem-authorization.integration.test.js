@@ -114,15 +114,15 @@ test("Problem APIs enforce ownership for two authenticated users in isolated Mon
     }
   });
 
-  await t.test("real Mongoose validation and casting failures return safe field arrays without writes", async () => {
+  await t.test("CREATE validator and model failures return safe field arrays without writes", async () => {
     const secret = "private-rejected-value";
     const before = await collection.find({}).sort({ _id: 1 }).toArray();
     const invalid = [
-      [{}, "problemInfo.problemName", "This field is required"],
+      [content(undefined), "problemInfo.problemName", "This field is required"],
       [content("ab"), "problemInfo.problemName", "Value is too short"],
       [content("Invalid enum", { difficulty: secret }), "problemInfo.difficulty", "Invalid option"],
       [content("Invalid type", { problemUrl: { private: secret } }), "problemInfo.problemUrl", "Invalid value type"],
-      [{ ...content("Invalid date"), userLearningInfo: { firstSolvedAt: secret, lastSolvedAt: "2026-11-18T00:00:00Z" } }, "userLearningInfo.firstSolvedAt", "Invalid value type"],
+      [{ ...content("Invalid date"), userLearningInfo: { firstSolvedAt: secret, lastSolvedAt: "2026-11-18T00:00:00Z" } }, "userLearningInfo.firstSolvedAt", "Invalid solved date"],
       [{ ...content("Invalid length"), userLearningInfo: { ...content("Unused").userLearningInfo, whatILearned: secret.repeat(100) } }, "userLearningInfo.whatILearned", "Value is too long"],
     ];
     for (const [body, field, message] of invalid) {
@@ -388,5 +388,139 @@ test("Problem APIs enforce ownership for two authenticated users in isolated Mon
     assert.equal((await send(a, "get", `/api/problems/${primary._id}`)).status, 404);
     assert.equal((await send(b, "get", `/api/problems/${spoofed._id}`)).status, 200);
     assert.deepEqual(await collection.findOne({ _id: legacyId }), legacyBefore);
+  });
+
+  await t.test("CREATE normalizes URLs, tags and dates while preserving the server-assigned fields", async () => {
+    const url = "http://example.org/".padEnd(2048, "a");
+    const body = content("Normalized", { problemUrl: " " + url + " ", tags: [" DP ", "DP", "dp", "x".repeat(50)] });
+    body.userLearningInfo = {
+      firstSolvedAt: "2096-02-29", lastSolvedAt: "2096-02-28T20:30-0330", confidence: { ignored: true },
+    };
+    body.userId = b.id;
+    body._id = legacyId.toString();
+    const problem = await create(a, body);
+    assert.notEqual(problem._id, body._id);
+    const stored = await collection.findOne({ _id: new mongoose.Types.ObjectId(problem._id) });
+    assert.equal(stored.problemInfo.problemUrl, url);
+    assert.deepEqual(stored.problemInfo.tags, ["DP", "dp", "x".repeat(50)]);
+    assert.equal(stored.userLearningInfo.confidence, 3);
+    for (const field of ["firstSolvedAt", "lastSolvedAt"]) {
+      assert.equal(stored.userLearningInfo[field].toISOString(), "2096-02-29T00:00:00.000Z");
+      assert.equal(problem.userLearningInfo[field], stored.userLearningInfo[field].toISOString());
+    }
+    const minimal = content("No tags", { problemUrl: "https://[::1]:8443/problem" });
+    delete minimal.problemInfo.tags;
+    assert.deepEqual((await create(a, minimal)).problemInfo.tags, []);
+    const twenty = Array.from({ length: 20 }, (_, i) => String(i));
+    assert.deepEqual((await create(a, content("Twenty tags", { tags: twenty }))).problemInfo.tags, twenty);
+  });
+
+  await t.test("invalid CREATE content returns field errors before a Problem write", async (invalidTest) => {
+    const write = invalidTest.mock.method(Problem, "create", () => assert.fail("Unexpected insert"));
+    const cases = [
+      ["problemInfo", "problemUrl", [undefined, null, 42, "", "   ", "/two-sum", "https:example.org",
+        "https:///example.org", "https://bad..example", "https://-host", "http://[invalid]", "https://", "https://example.org/%zz",
+        "javascript:void(0)", "file:///tmp/problem", "ftp://example.org", "https://x/".padEnd(2049, "x")]],
+      ["problemInfo", "tags", [null, "dp", [null], [2], [" "], [""], ["a,b"], ["x".repeat(51)], Array(21).fill("a")]],
+      ...["firstSolvedAt", "lastSolvedAt"].map((field) => ["userLearningInfo", field,
+        [undefined, null, "", 0, "1730000000000", "11/18/2026", "2025-02-29", "2026-04-31T12:00:00Z",
+          "2026-11-18T12:00:00", "2026-11-18T12:00:00+25:00"]]),
+    ];
+    const checkInvalid = async (body, path) => {
+      const response = await send(a, "post", "/api/problems").send(body);
+      assert.equal(response.status, 400);
+      assert.equal(response.body.success, false);
+      assert.equal(response.body.message, "Validation failed");
+      assert.ok(response.body.errors.some(({ field }) => field === path || field.startsWith(path + ".")), path);
+    };
+    await checkInvalid({}, "problemInfo");
+    for (const [group, field, values] of cases) {
+      for (const value of values) {
+        const body = content("Invalid content");
+        body[group][field] = value;
+        await checkInvalid(body, group + "." + field);
+      }
+    }
+    for (const [firstSolvedAt, lastSolvedAt] of [
+      ["2026-11-18T10:00:00-02:00", "2026-11-18T11:00:00Z"],
+      ["2026-11-18T12:00:00.0002Z", "2026-11-18T12:00:00.0001Z"],
+    ]) {
+      await checkInvalid({ ...content("Reversed"), userLearningInfo: { firstSolvedAt, lastSolvedAt } }, "userLearningInfo.lastSolvedAt");
+    }
+    assert.equal(write.mock.callCount(), 0);
+  });
+
+  await t.test("LIST treats search literally and normalizes case-sensitive matches-any tags", async () => {
+    const literal = "C++ [x].* (v2)? ^$|{}\\";
+    const ours = await create(a, content(literal, { tags: [" Algo "] }));
+    await create(b, content(literal, { tags: ["Algo"] }));
+    const list = async (query) => {
+      const response = await send(a, "get", "/api/problems").query(query);
+      assert.equal(response.status, 200);
+      return response.body.data;
+    };
+    for (const query of [{ search: " " + literal.toLowerCase() + " " }, { search: "[" }, { search: ".*" },
+      { tags: " unused, Algo ,Algo " }]) {
+      const data = await list(query);
+      assert.deepEqual(data.problems.map((p) => p._id), [ours._id]);
+      assert.equal(data.pagination.totalProblems, 1);
+    }
+    for (const query of [{ tags: "algo" }, { search: "z".repeat(100) }, { search: "\0" }]) {
+      assert.equal((await list(query)).pagination.totalProblems, 0);
+    }
+    assert.deepEqual(await list({ search: "   " }), await list({}));
+  });
+
+  await t.test("LIST rejects invalid parameters before querying and honors the inclusive offset cap", async (listTest) => {
+    const boundary = await send(a, "get", "/api/problems").query({ page: 1001, limit: 100 });
+    assert.equal(boundary.status, 200);
+    assert.deepEqual(boundary.body.data.problems, []);
+    const total = await collection.countDocuments({ userId: new mongoose.Types.ObjectId(a.id) });
+    assert.deepEqual(boundary.body.data.pagination, {
+      page: 1001, limit: 100, totalProblems: total, totalPages: Math.ceil(total / 100),
+      hasNextPage: false, hasPreviousPage: true,
+    });
+    const aggregate = listTest.mock.method(Problem, "aggregate", () => assert.fail("Unexpected aggregation"));
+    const count = listTest.mock.method(Problem, "countDocuments", () => assert.fail("Unexpected count"));
+    for (const query of [
+      { page: 100002, limit: 1 }, { page: Number.MAX_SAFE_INTEGER, limit: 100 },
+      ...[0, -1, 1.5, "abc"].flatMap((value) => [{ page: value }, { limit: value }]),
+      { limit: 101 }, { sortBy: "createdAt" }, { order: "desc" }, { sortBy: "difficulty", order: "down" },
+      { tags: "" }, { tags: "dp, " }, { tags: "z".repeat(51) }, { tags: Array(21).fill("a").join(",") },
+      { search: "z".repeat(101) },
+    ]) {
+      const response = await send(a, "get", "/api/problems").query(query);
+      assert.equal(response.status, 400, JSON.stringify(query));
+      assert.equal(response.body.success, false);
+      assert.equal(response.body.message, "Validation failed");
+      assert.ok(response.body.errors.every(({ field, message }) => Object.hasOwn(query, field.split(".")[0]) && message));
+    }
+    assert.equal(aggregate.mock.callCount(), 0);
+    assert.equal(count.mock.callCount(), 0);
+  });
+
+  await t.test("default and explicit sorts use deterministic ID ties across page boundaries", async () => {
+    const ids = [];
+    for (const name of ["Tie one", "Tie two", "Tie three"]) {
+      ids.push((await create(a, content(name, { tags: ["tie"] })))._id);
+    }
+    ids.sort();
+    const objectIds = ids.map((id) => new mongoose.Types.ObjectId(id));
+    // Give the smallest ID the newest creation date so both default sort keys matter.
+    await collection.updateMany({ _id: { $in: objectIds } }, { $set: { createdAt: new Date("2026-01-01") } });
+    await collection.updateOne({ _id: objectIds[0] }, { $set: { createdAt: new Date("2026-01-02") } });
+    const checkPages = async (sort, expected) => {
+      for (const [index, id] of expected.entries()) {
+        const response = await send(a, "get", "/api/problems").query({ ...sort, tags: "tie", page: index + 1, limit: 1 });
+        assert.equal(response.status, 200);
+        assert.deepEqual(response.body.data.problems.map((p) => p._id), [id]);
+        assert.equal(response.body.data.pagination.totalProblems, 3);
+      }
+    };
+    await checkPages({}, [ids[0], ids[2], ids[1]]);
+    for (const sortBy of ["difficulty", "confidence", "firstSolvedAt", "lastSolvedAt"]) {
+      await checkPages({ sortBy }, ids);
+      await checkPages({ sortBy, order: "desc" }, [...ids].reverse());
+    }
   });
 });

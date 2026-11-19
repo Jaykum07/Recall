@@ -87,9 +87,9 @@ Restart the server after changing `.env`.
 | DELETE | `/api/problems/:id` | Delete a problem |
 
 Every Problem endpoint requires `Authorization: Bearer <accessToken>`. Health,
-registration, and login remain public. Registration and login are tested; problem database
-operations still need broader testing. See the [API reference](../docs/api.md)
-for request bodies, responses, and known limitations.
+registration, and login remain public. The Problem integration tests exercise
+CREATE validation, literal search, matches-any tag filtering, and deterministic
+pagination against isolated MongoDB. See the [API reference](../docs/api.md).
 
 ## API error responses
 
@@ -108,9 +108,10 @@ Unknown messages are not forwarded blindly; unexpected failures remain generic
 `app.js` has an `/api`-scoped JSON 404 fallback (`Route not found`); non-API routing
 is unchanged. Problem services use `Problem not found` for missing, foreign-owned,
 and ownerless records. Their ownership queries are unchanged; no 403 is introduced.
-CREATE has only a small object-body guard: missing/unparsed or array bodies return
-400 `Invalid request body`, while invalid fields continue through model validation.
-There is no new global content-type requirement.
+CREATE returns 400 `Invalid request body` for missing, unparsed, or array bodies.
+Its Zod validator checks HTTP(S) URLs, normalizes tags, and checks solved dates
+before the controller passes the parsed body to the service. The model also
+checks these fields for direct document writes.
 
 JSON parsing runs first. Malformed JSON returns sanitized 400 `Invalid JSON body`,
 oversized JSON retains 413, and unsupported charset/encoding retains 415. The

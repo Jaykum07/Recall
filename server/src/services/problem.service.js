@@ -39,18 +39,17 @@ export const getProblemsService = async ({
       filter["problemInfo.difficulty"] = difficulty;
     }
     if (tags !== undefined) {
-      const tagList = tags.split(",");
       filter["problemInfo.tags"] = {
-        $in: tagList,
+        $in: tags,
       };
     }
     if (platform !== undefined) {
       filter["problemInfo.platform"] = platform;
     }
 
-    if (search !== undefined && search.trim() !== "") {
+    if (search) {
       filter["problemInfo.problemName"] = {
-        $regex: search.trim(),
+        $regex: search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replaceAll("\0", "\\x00"),
         $options: "i",
       };
     }
@@ -72,11 +71,11 @@ export const getProblemsService = async ({
       pipeline.push({
         $addFields: customSorting,
       });
-      pipeline.push({ $sort: { difficultyRank: sortOrder } });
+      pipeline.push({ $sort: { difficultyRank: sortOrder, _id: sortOrder } });
     } else if (sortBy !== undefined) {
-      const sortOptions = {};
-      sortOptions[`userLearningInfo.${sortBy}`] = sortOrder;
-      pipeline.push({ $sort: sortOptions });
+      pipeline.push({ $sort: { [`userLearningInfo.${sortBy}`]: sortOrder, _id: sortOrder } });
+    } else {
+      pipeline.push({ $sort: { createdAt: -1, _id: -1 } });
     }
 
     pipeline.push({ $skip: skip });

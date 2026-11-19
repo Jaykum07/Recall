@@ -8,6 +8,7 @@ import {
   updateProblemController,
 } from "../controllers/problem.controller.js";
 import {
+  validateCreateProblem,
   validateUpdateProblem,
   validateProblemFilters,
 } from "../validators/problem.validator.js";
@@ -16,7 +17,7 @@ const router = express.Router();
 
 router.use(authenticate);
 
-router.post("/", createProblemController);
+router.post("/", validateCreateProblem, createProblemController);
 router.get("/", validateProblemFilters, getProblemsController);
 router.get("/:id", getProblemController);
 router.patch("/:id", validateUpdateProblem, updateProblemController);
