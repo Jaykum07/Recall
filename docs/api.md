@@ -481,6 +481,67 @@ Response: **200 OK** (problem fields abbreviated):
 `data` contains the deleted document. Possible errors: **400** for an invalid
 ID; **404** if absent, owned by another user, or ownerless; **500** for unexpected failures.
 
+## Schedule a revision
+
+**POST `/api/revisions`** requires a Bearer access token and a JSON object with exactly two fields.
+
+```json
+{
+  "problemId": "507f1f77bcf86cd799439011",
+  "scheduledFor": "2026-11-20"
+}
+```
+
+Use the ID of a Problem owned by the authenticated user. Send a real calendar
+date in `YYYY-MM-DD` format. Recall stores that day at UTC midnight. The owner,
+revision number and initial state are server-assigned. Supply a date explicitly
+on every schedule request. Valid past and future calendar dates are accepted.
+
+Example **201 Created** response:
+
+```json
+{
+  "success": true,
+  "message": "Revision scheduled",
+  "data": {
+    "_id": "507f191e810c19729de860ea",
+    "userId": "507f191e810c19729de860eb",
+    "problemId": "507f1f77bcf86cd799439011",
+    "revisionNumber": 1,
+    "scheduledFor": "2026-11-20T00:00:00.000Z",
+    "completedAt": null,
+    "confidence": null,
+    "status": "pending",
+    "createdAt": "2026-11-19T10:00:00.000Z",
+    "updatedAt": "2026-11-19T10:00:00.000Z",
+    "__v": 0
+  }
+}
+```
+
+Numbers start at 1 per Problem. Only one revision per Problem can be pending.
+Scheduling again while one is pending, or losing a race for the same number,
+returns **409** with `{"success":false,"message":"Revision scheduling conflict","errors":null}`.
+Fetch history after a conflict to see the current record.
+
+## Get revision history
+
+**GET `/api/revisions?problemId=507f1f77bcf86cd799439011`** requires a Bearer
+access token. The only query parameter is the required `problemId`. A **200**
+response includes all of the caller's revisions for that Problem in ascending
+`revisionNumber` order. Each entry has the shape of the scheduled record above.
+An owned Problem with no revisions returns:
+
+```json
+{ "success": true, "message": "Revision history fetched", "data": [] }
+```
+
+Both endpoints return **400** for invalid input or unknown fields, **401** for
+missing or invalid credentials, and **404** with `Problem not found` for a
+missing, deleted, foreign-owned or ownerless Problem. Deleting a Problem keeps
+its revision records in storage and removes access to their history. Unexpected
+failures use the standard sanitized **500** response.
+
 ## Error format and testing
 
 Application errors retain three properties: `success: false`, a human-readable
@@ -522,7 +583,7 @@ General example (404 for missing, other-user, or ownerless Problem records):
 | 400 | `Invalid JSON body` for parse failures; `Invalid request body` for the CREATE body guard; existing invalid-ID `Bad Request` remains |
 | 401 | `Invalid email or password` for login; `Authentication required` for protected API credentials |
 | 404 | `Problem not found` for missing/foreign/ownerless records; `Route not found` for unmatched API routes or methods |
-| 409 | `Email is already registered` |
+| 409 | `Email is already registered` or `Revision scheduling conflict` |
 | 413 | `Request body too large` (existing JSON parser limit: 102,400 bytes) |
 | 415 | `Unsupported request charset` or `Unsupported request encoding` |
 | 429 | Existing endpoint-specific rate-limit message; `Retry-After` and rate-limit headers are preserved |

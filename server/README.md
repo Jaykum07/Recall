@@ -85,11 +85,30 @@ Restart the server after changing `.env`.
 | GET | `/api/problems/:id` | Get one problem |
 | PATCH | `/api/problems/:id` | Update confidence and the three supported learning-text fields |
 | DELETE | `/api/problems/:id` | Delete a problem |
+| POST | `/api/revisions` | Schedule one revision for an owned Problem |
+| GET | `/api/revisions?problemId=<id>` | Read that Problem's revision history in number order |
 
 Every Problem endpoint requires `Authorization: Bearer <accessToken>`. Health,
 registration, and login remain public. The Problem integration tests exercise
 CREATE validation, literal search, matches-any tag filtering, and deterministic
 pagination against isolated MongoDB. See the [API reference](../docs/api.md).
+
+## Revision foundation
+
+Both Revision endpoints authenticate before validating input. Scheduling takes
+an owned Problem ID and a strict calendar date, stored at midnight UTC. A new
+record has immutable `userId`, `problemId` and positive `revisionNumber`, a
+`scheduledFor` date, `pending` status, null `completedAt` and `confidence`,
+timestamps and Mongoose's version key. The model also represents skipped and
+completed history. Only completed records have a completion instant and numeric
+confidence from 0 through 5. These fields belong to the Revision.
+
+Scheduling waits for model initialization. On the new revisions collection,
+Mongoose installs the state validator and creates indexes for unique numbers,
+one pending row per Problem, and owner/status/date ordering. The service uses
+the highest stored number plus one. The database arbitrates simultaneous writes.
+History checks both owner IDs and requires a live parent. Deleting a Problem
+retains its revision rows. See the [requests, responses and errors](../docs/api.md#schedule-a-revision).
 
 ## API error responses
 

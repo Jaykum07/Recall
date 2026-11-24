@@ -23,7 +23,7 @@ const publicMessages = {
   400: ["Validation failed", "Invalid request body", "Bad Request", "No data provided for update"],
   401: ["Invalid email or password", "Authentication required"],
   404: ["Problem not found", "Route not found"],
-  409: ["Email is already registered"],
+  409: ["Email is already registered", "Revision scheduling conflict"],
 };
 
 const fallbackMessages = {
