@@ -89,6 +89,9 @@ Restart the server after changing `.env`.
 | GET | `/api/revisions?problemId=<id>` | Read that Problem's revision history in number order |
 | GET | `/api/revisions/due?page=1&limit=10` | Pending revisions scheduled on or before UTC midnight today |
 | GET | `/api/revisions/overdue?page=1&limit=10` | Pending revisions scheduled before UTC midnight today |
+| PATCH | `/api/revisions/:id/complete` | Complete a pending revision with confidence |
+| PATCH | `/api/revisions/:id/skip` | Skip a pending revision |
+| PATCH | `/api/revisions/:id/reschedule` | Change a pending revision's scheduled date |
 
 Every Problem endpoint requires `Authorization: Bearer <accessToken>`. Health,
 registration, and login remain public. The Problem integration tests exercise
@@ -118,9 +121,17 @@ both Revision and parent Problem ownership before paging and counting. Due
 includes overdue; the cutoff is UTC midnight. Deleted/ownerless/foreign parents
 are excluded while stored history remains intact.
 
-Task 4.4 still needs to wire the three lifecycle PATCH routes and allow the
-intended lifecycle error messages. Queue membership already reflects changes
-made through the existing complete, skip and reschedule services.
+Lifecycle PATCH endpoints authenticate, validate the ID and strict action body,
+then call the existing owner-scoped atomic services. All require `expectedVersion`
+equal to the record's `__v`; success increments it once and returns HTTP 200 with
+the updated Revision in `{ success, message, data }`.
+Complete also requires confidence 0–5 (zero and decimals are valid); skip keeps
+completion fields null; reschedule requires a strict calendar `scheduledFor`
+date stored at UTC midnight, including past/future dates. Only pending records
+can change. No action schedules another revision or updates Problem learning data.
+Missing/foreign Revisions return 404 `Revision not found`; inaccessible parents
+return 404 `Problem not found`; stale/terminal records with accessible parents
+return 409 `Revision state conflict`. See the [lifecycle contract](../docs/api.md#revision-lifecycle).
 
 ## API error responses
 

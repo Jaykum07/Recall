@@ -3,7 +3,25 @@ import {
   getRevisionHistoryService,
   getDueRevisionsService,
   getOverdueRevisionsService,
+  completeRevisionService,
+  skipRevisionService,
+  rescheduleRevisionService,
 } from "../services/revision.service.js";
+
+export async function completeRevisionController(req, res) {
+  const data = await completeRevisionService(req.validatedParams.id, req.validatedBody, req.user.id);
+  res.status(200).json({ success: true, message: "Revision completed", data });
+}
+
+export async function skipRevisionController(req, res) {
+  const data = await skipRevisionService(req.validatedParams.id, req.validatedBody, req.user.id);
+  res.status(200).json({ success: true, message: "Revision skipped", data });
+}
+
+export async function rescheduleRevisionController(req, res) {
+  const data = await rescheduleRevisionService(req.validatedParams.id, req.validatedBody, req.user.id);
+  res.status(200).json({ success: true, message: "Revision rescheduled", data });
+}
 
 export async function createRevisionController(req, res) {
   const data = await createRevisionService(req.validatedBody, req.user.id);

@@ -574,10 +574,53 @@ Queue reads do not modify records. Results can change between page requests as
 revisions are completed, skipped or rescheduled. Parent verification occurs
 during the database read; it does not lock Problems against concurrent deletion.
 
-Task 4.4 integration remains pending: expose the existing complete/skip/reschedule
-services through their three PATCH routes and allow their intended public
-`Revision not found` / `Revision state conflict` error messages. Those lifecycle
-HTTP endpoints are not implemented by this queue milestone.
+## Revision lifecycle
+
+All three endpoints require `Authorization: Bearer <accessToken>`, a valid
+Revision ObjectId in `:id`, and a JSON body containing exactly the allowed fields:
+
+| Endpoint | Example body | Success message |
+| --- | --- | --- |
+| PATCH `/api/revisions/:id/complete` | `{"confidence":0,"expectedVersion":0}` | `Revision completed` |
+| PATCH `/api/revisions/:id/skip` | `{"expectedVersion":0}` | `Revision skipped` |
+| PATCH `/api/revisions/:id/reschedule` | `{"scheduledFor":"2026-12-01","expectedVersion":0}` | `Revision rescheduled` |
+
+`expectedVersion` is required: use the record's current `__v`. It must be a
+non-negative safe integer less than `Number.MAX_SAFE_INTEGER`. Every successful
+action increments `__v` exactly once. Only pending revisions may be changed.
+Unknown/client-controlled body fields (including `userId`, `problemId`, `status`,
+`revisionNumber`, `completedAt` and `__v`) are rejected.
+
+Complete requires finite numeric confidence from 0 through 5, including decimals
+and zero. It sets `completedAt` using server time. Skip keeps completion time and
+confidence null. Reschedule accepts a real `YYYY-MM-DD` calendar date, stores UTC
+midnight, and permits past or future dates. It updates the same pending record
+without changing its ID or revision number.
+
+HTTP 200 returns `{ "success": true, "message": "Revision completed", "data": ... }`,
+where `data` is the full updated Revision with the same fields as the scheduling
+response, its updated state, timestamps and incremented `__v`. The other actions
+use the messages listed above. Completion/skipping removes the record from
+pending queues while retaining history. No action creates a follow-up revision
+or changes Problem confidence, solve dates or learning fields.
+
+| Status | Public message / reason |
+| --- | --- |
+| 400 | `Validation failed`: invalid ID/body, missing fields or unknown fields |
+| 401 | `Authentication required`: missing/invalid authentication |
+| 404 | `Revision not found`: missing or foreign Revision |
+| 404 | `Problem not found`: missing/deleted/ownerless/foreign parent Problem |
+| 409 | `Revision state conflict`: stale version or completed/skipped Revision with an accessible parent |
+| 500 | `Internal Server Error`: sanitized unexpected failure |
+
+General errors retain `{"success":false,"message":"Revision state conflict","errors":null}`;
+validation errors retain their `{field,message}` array. On 409, fetch history and
+review the current state/version before retrying. Authentication runs before ID
+and body validation. Unknown API routes still return 404 `Route not found`.
+
+Ownership is checked before and after the atomic update. A concurrent parent
+deletion may leave an updated, retained Revision while the response is 404;
+these checks are not a cross-collection transaction.
 
 ## Get revision history
 
@@ -637,8 +680,8 @@ General example (404 for missing, other-user, or ownerless Problem records):
 | --- | --- |
 | 400 | `Invalid JSON body` for parse failures; `Invalid request body` for the CREATE body guard; existing invalid-ID `Bad Request` remains |
 | 401 | `Invalid email or password` for login; `Authentication required` for protected API credentials |
-| 404 | `Problem not found` for missing/foreign/ownerless records; `Route not found` for unmatched API routes or methods |
-| 409 | `Email is already registered` or `Revision scheduling conflict` |
+| 404 | `Problem not found` or `Revision not found` for inaccessible records; `Route not found` for unmatched API routes or methods |
+| 409 | `Email is already registered`, `Revision scheduling conflict` or `Revision state conflict` |
 | 413 | `Request body too large` (existing JSON parser limit: 102,400 bytes) |
 | 415 | `Unsupported request charset` or `Unsupported request encoding` |
 | 429 | Existing endpoint-specific rate-limit message; `Retry-After` and rate-limit headers are preserved |
