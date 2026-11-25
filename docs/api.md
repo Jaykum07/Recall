@@ -524,6 +524,61 @@ Scheduling again while one is pending, or losing a race for the same number,
 returns **409** with `{"success":false,"message":"Revision scheduling conflict","errors":null}`.
 Fetch history after a conflict to see the current record.
 
+## Due and overdue revision queues
+
+**GET `/api/revisions/due?page=1&limit=10`** and
+**GET `/api/revisions/overdue?page=1&limit=10`** require a Bearer access token.
+
+Due includes pending revisions scheduled on or before today's **UTC midnight**.
+Overdue includes pending revisions scheduled strictly before that cutoff, so
+overdue revisions also appear in due. The server computes the cutoff once per
+request; it does not use the user's local timezone or accept a client date.
+Both queues sort by `scheduledFor` ascending, then `_id` ascending.
+
+Only `page` and `limit` are accepted. Page defaults to 1 and must be an integer
+at least 1. Limit defaults to 10 and must be an integer from 1 through 100.
+The computed offset `(page - 1) * limit` must be a safe integer no greater than 100000. Unknown or repeated parameters are rejected with HTTP 400 and the
+existing `Validation failed` envelope. Authentication runs before validation.
+
+Both the Revision and its parent Problem must belong to the authenticated user.
+Missing, deleted, ownerless and foreign parents are excluded **before pagination
+and counting**. These exclusions do not produce a queue-level 404.
+
+HTTP 200 example for an empty due queue:
+
+```json
+{
+  "success": true,
+  "message": "Due revisions fetched",
+  "data": {
+    "revisions": [],
+    "pagination": {
+      "page": 1,
+      "limit": 10,
+      "totalRevisions": 0,
+      "totalPages": 0,
+      "hasNextPage": false,
+      "hasPreviousPage": false
+    }
+  }
+}
+```
+
+The overdue message is `Overdue revisions fetched`. Entries have the existing
+Revision record shape, including `problemId` and `__v`, without populated Problem
+data. Out-of-range pages return an empty array with the actual total;
+`hasPreviousPage` follows the existing `page > 1` convention.
+Invalid authentication returns 401; unexpected failures return a sanitized 500.
+
+Queue reads do not modify records. Results can change between page requests as
+revisions are completed, skipped or rescheduled. Parent verification occurs
+during the database read; it does not lock Problems against concurrent deletion.
+
+Task 4.4 integration remains pending: expose the existing complete/skip/reschedule
+services through their three PATCH routes and allow their intended public
+`Revision not found` / `Revision state conflict` error messages. Those lifecycle
+HTTP endpoints are not implemented by this queue milestone.
+
 ## Get revision history
 
 **GET `/api/revisions?problemId=507f1f77bcf86cd799439011`** requires a Bearer

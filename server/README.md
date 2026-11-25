@@ -87,6 +87,8 @@ Restart the server after changing `.env`.
 | DELETE | `/api/problems/:id` | Delete a problem |
 | POST | `/api/revisions` | Schedule one revision for an owned Problem |
 | GET | `/api/revisions?problemId=<id>` | Read that Problem's revision history in number order |
+| GET | `/api/revisions/due?page=1&limit=10` | Pending revisions scheduled on or before UTC midnight today |
+| GET | `/api/revisions/overdue?page=1&limit=10` | Pending revisions scheduled before UTC midnight today |
 
 Every Problem endpoint requires `Authorization: Bearer <accessToken>`. Health,
 registration, and login remain public. The Problem integration tests exercise
@@ -95,7 +97,7 @@ pagination against isolated MongoDB. See the [API reference](../docs/api.md).
 
 ## Revision foundation
 
-Both Revision endpoints authenticate before validating input. Scheduling takes
+All Revision endpoints authenticate before validating input. Scheduling takes
 an owned Problem ID and a strict calendar date, stored at midnight UTC. A new
 record has immutable `userId`, `problemId` and positive `revisionNumber`, a
 `scheduledFor` date, `pending` status, null `completedAt` and `confidence`,
@@ -109,6 +111,16 @@ one pending row per Problem, and owner/status/date ordering. The service uses
 the highest stored number plus one. The database arbitrates simultaneous writes.
 History checks both owner IDs and requires a live parent. Deleting a Problem
 retains its revision rows. See the [requests, responses and errors](../docs/api.md#schedule-a-revision).
+
+Revision queues accept `page` (default 1) and `limit` (default 10, maximum 100),
+with a maximum offset of 100000. They sort oldest first, then by `_id`, and filter
+both Revision and parent Problem ownership before paging and counting. Due
+includes overdue; the cutoff is UTC midnight. Deleted/ownerless/foreign parents
+are excluded while stored history remains intact.
+
+Task 4.4 still needs to wire the three lifecycle PATCH routes and allow the
+intended lifecycle error messages. Queue membership already reflects changes
+made through the existing complete, skip and reschedule services.
 
 ## API error responses
 

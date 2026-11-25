@@ -7,9 +7,65 @@ import {
   validateRescheduleRevision,
   validateScheduleRevision,
   validateSkipRevision,
+  validateRevisionQueue,
 } from "../src/validators/revision.validator.js";
 
 const id = "507f1f77bcf86cd799439011";
+test("queue pagination defaults and boundaries match Problem pagination", () => {
+  for (const [query, expected] of [
+    [{}, { page: 1, limit: 10 }],
+    [
+      { page: "2", limit: "100" },
+      { page: 2, limit: 100 },
+    ],
+    [
+      { page: "100001", limit: "1" },
+      { page: 100001, limit: 1 },
+    ],
+  ]) {
+    const { req, error } = invoke(validateRevisionQueue, { query });
+    assert.equal(error, undefined);
+    assert.deepEqual(req.validatedQuery, expected);
+  }
+});
+
+test("queue pagination rejects invalid, repeated and unknown parameters", () => {
+  for (const field of ["page", "limit"]) {
+    for (const value of [
+      null,
+      "",
+      " ",
+      "0",
+      "-1",
+      "1.5",
+      "abc",
+      "Infinity",
+      "9007199254740992",
+      ["1"],
+      ["1", "2"],
+      {},
+      true,
+    ]) {
+      rejected(
+        validateRevisionQueue,
+        { query: { [field]: value } },
+        undefined,
+        "validatedQuery"
+      );
+    }
+  }
+  for (const query of [
+    { limit: "101" },
+    { page: "100002", limit: "1" },
+    { userId: id },
+    { problemId: id },
+    { status: "pending" },
+    { date: "2026-01-01" },
+    { sortBy: "scheduledFor" },
+  ]) {
+    rejected(validateRevisionQueue, { query }, undefined, "validatedQuery");
+  }
+});
 const actions = [
   [validateCompleteRevision, { confidence: 4, expectedVersion: 0 }],
   [validateSkipRevision, { expectedVersion: 0 }],

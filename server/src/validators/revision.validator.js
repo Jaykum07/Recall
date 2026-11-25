@@ -17,6 +17,26 @@ const skipBody = z.strictObject({ expectedVersion });
 const completeBody = skipBody.extend({ confidence: z.number().min(0).max(5) });
 const rescheduleBody = skipBody.extend({ scheduledFor: revisionDay });
 
+const queueQuery = z
+  .strictObject({
+    page: z.string().pipe(z.coerce.number().int().min(1)).optional().default(1),
+    limit: z
+      .string()
+      .pipe(z.coerce.number().int().min(1).max(100))
+      .optional()
+      .default(10),
+  })
+  .superRefine(({ page, limit }, ctx) => {
+    const skip = (page - 1) * limit;
+    if (!Number.isSafeInteger(skip) || skip > 100_000) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["page"],
+        message: "Page offset must not exceed 100000 records",
+      });
+    }
+  });
+
 function validate(schema, source, destination) {
   return (req, res, next) => {
     const result = schema.safeParse(req[source]);
@@ -40,3 +60,4 @@ export const validateRevisionId = validate(revisionParams, "params", "validatedP
 export const validateCompleteRevision = validate(completeBody, "body", "validatedBody");
 export const validateSkipRevision = validate(skipBody, "body", "validatedBody");
 export const validateRescheduleRevision = validate(rescheduleBody, "body", "validatedBody");
+export const validateRevisionQueue = validate(queueQuery, "query", "validatedQuery");
