@@ -80,6 +80,7 @@ Restart the server after changing `.env`.
 | POST | `/api/auth/register` | Create an account |
 | POST | `/api/auth/login` | Verify credentials and return an access token and safe user details |
 | GET | `/api/health` | Check that the API responds |
+| GET | `/api/progress/summary` | Authenticated owned Problem, due, overdue and completed-revision counts; no query parameters |
 | POST | `/api/problems` | Add a problem |
 | GET | `/api/problems` | List, search, filter, sort, and paginate problems |
 | GET | `/api/problems/:id` | Get one problem |

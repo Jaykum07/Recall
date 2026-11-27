@@ -2,6 +2,7 @@ import express from "express";
 import healthRouter from "./routes/health.routes.js";
 import problemRouter from "./routes/problem.routes.js";
 import revisionRouter from "./routes/revision.routes.js";
+import progressRouter from "./routes/progress.routes.js";
 import { errorMiddleware } from "./middleware/error.middleware.js";
 import authRouter from "./routes/auth.routes.js";
 
@@ -20,6 +21,7 @@ app.use("/api", healthRouter);
 app.use("/api/auth", authRouter);
 app.use("/api/problems", problemRouter);
 app.use("/api/revisions", revisionRouter);
+app.use("/api/progress", progressRouter);
 
 app.use("/api", (req, res, next) => {
   const error = new Error("Route not found");

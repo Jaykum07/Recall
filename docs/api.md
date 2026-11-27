@@ -7,6 +7,55 @@ The Problem ownership schema and ownership enforcement are implemented.
 All Problem routes require a Bearer access token. Health, registration, and login
 remain public.
 
+## Progress summary
+
+**GET `/api/progress/summary`**
+
+Requires `Authorization: Bearer <accessToken>`. Accepts no query parameters;
+`userId`, pagination, dates and all other query keys return 400. Ownership always
+comes from the authenticated user, never request input.
+
+Response: **200 OK** (illustrative counts):
+
+```json
+{
+  "success": true,
+  "message": "Progress summary fetched",
+  "data": {
+    "totalProblems": 1,
+    "dueRevisions": 1,
+    "overdueRevisions": 0,
+    "completedRevisions": 2,
+    "todayStartUTC": "2026-11-27T00:00:00.000Z"
+  }
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| totalProblems | Existing Problem documents owned by the caller, not solve events |
+| dueRevisions | Pending caller-owned revisions with a live caller-owned Problem and scheduledFor on or before todayStartUTC |
+| overdueRevisions | Same eligibility as due, but scheduledFor strictly before todayStartUTC |
+| completedRevisions | All-time completed revision records with both caller ownership and a live caller-owned Problem; multiple completions for one Problem count separately |
+| todayStartUTC | UTC midnight computed once for this response, serialized as an ISO timestamp |
+
+Today counts as due; yesterday counts as both due and overdue. Overdue is a subset
+of due: do not add the two counts. Future pending and skipped records contribute
+to none of the revision counts. Missing, deleted, ownerless and foreign parents
+are excluded, as are foreign revisions referencing an owned Problem. A new
+account receives four zero counts and the current cutoff, with HTTP 200.
+
+Counts are calculated in MongoDB without fetching queue pages. Problem and
+Revision counts use separate reads, not a cross-collection snapshot; concurrent
+writes can affect the view between those reads. Queue comparisons assume the same
+unchanged data and UTC day. No history, Problem data or scheduling is modified.
+
+Errors use the existing `{ success: false, message, errors }` contract:
+
+- 400 `Validation failed` with a field array for any query parameters.
+- 401 `Authentication required` for missing/invalid/expired tokens or deleted users.
+- 500 `Internal Server Error`, with null errors, for unexpected failures.
+
 ## Register a user
 
 **POST `/api/auth/register`**

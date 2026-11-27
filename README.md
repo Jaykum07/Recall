@@ -16,13 +16,17 @@ to revisit problems, remember mistakes, and plan revisions.
 | Login API | Returns a signed access token and safe user details |
 | JWT authentication | Token issuance and verification complete; all Problem routes require a Bearer token |
 | Private problems for each user | Authenticated ownership enforced across all Problem APIs |
-| Problem management | Backend APIs exist; editing is incomplete |
+| Problem management | Owner-scoped CRUD; PATCH supports learning fields only; metadata editing is an open scope decision |
 | Search, filters, sorting, and pagination | Owner-scoped literal search, tag filtering, and deterministic pagination verified with isolated MongoDB |
 | Learning fields and mistakes | PATCH persists confidence, whatILearned, whatIStruggledWith, and mistake |
-| Revision tracking, goals, streaks, and dashboard | Planned |
+| Revision tracking | Scheduling, history, complete/skip/reschedule, and due/overdue APIs implemented |
+| Progress summary | Authenticated Problem, due, overdue and completed-revision counts implemented |
+| Goals, streaks, and further analytics | Open V1 scope decisions; not implemented |
 | Frontend | Basic React page only |
 
 Registration and login work through the API. There is no authentication UI yet.
+Frontend development is paused. See the [backend-first V1 delivery plan](docs/v1-delivery-plan.md)
+for verified progress, remaining checks and open decisions.
 Problem APIs require authentication and only access the caller's problems. New
 problems take `userId` exclusively from the authenticated identity; client-supplied
 ownership fields are ignored.

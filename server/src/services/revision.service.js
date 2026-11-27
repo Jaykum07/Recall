@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 import Problem from "../models/problem.model.js";
 import Revision from "../models/revision.model.js";
+import { ownedRevisionParentStages } from "./revision-query.js";
 
 async function requireOwnedProblem(problemId, userId) {
   if (!(await Problem.exists({ _id: problemId, userId }))) {
@@ -124,17 +125,7 @@ async function getRevisionQueue({ page = 1, limit = 10 }, userId, overdue) {
       },
     },
     { $sort: { scheduledFor: 1, _id: 1 } },
-    {
-      $lookup: {
-        from: Problem.collection.name,
-        localField: "problemId",
-        foreignField: "_id",
-        pipeline: [{ $match: { userId: ownerId } }, { $project: { _id: 1 } }],
-        as: "ownedParent",
-      },
-    },
-    { $match: { "ownedParent.0": { $exists: true } } },
-    { $unset: "ownedParent" },
+    ...ownedRevisionParentStages(ownerId),
     // Both branches consume only revisions with a live, owned parent.
     {
       $facet: {
