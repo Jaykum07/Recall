@@ -3,8 +3,8 @@
 Local base URL: `http://localhost:5000/api` when `PORT=5000`.
 
 Registration, login, JWT generation, and JWT verification middleware are implemented and tested.
-The Problem ownership schema and ownership enforcement are implemented.
-All Problem routes require a Bearer access token. Health, registration, and login
+Problem ownership, Topic management, and Problem-topic association are implemented.
+All Problem and Topic routes require a Bearer access token. Health, registration, and login
 remain public.
 
 ## Progress summary
@@ -31,13 +31,13 @@ Response: **200 OK** (illustrative counts):
 }
 ```
 
-| Field | Meaning |
-| --- | --- |
-| totalProblems | Existing Problem documents owned by the caller, not solve events |
-| dueRevisions | Pending caller-owned revisions with a live caller-owned Problem and scheduledFor on or before todayStartUTC |
-| overdueRevisions | Same eligibility as due, but scheduledFor strictly before todayStartUTC |
+| Field              | Meaning                                                                                                                                               |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| totalProblems      | Existing Problem documents owned by the caller, not solve events                                                                                      |
+| dueRevisions       | Pending caller-owned revisions with a live caller-owned Problem and scheduledFor on or before todayStartUTC                                           |
+| overdueRevisions   | Same eligibility as due, but scheduledFor strictly before todayStartUTC                                                                               |
 | completedRevisions | All-time completed revision records with both caller ownership and a live caller-owned Problem; multiple completions for one Problem count separately |
-| todayStartUTC | UTC midnight computed once for this response, serialized as an ISO timestamp |
+| todayStartUTC      | UTC midnight computed once for this response, serialized as an ISO timestamp                                                                          |
 
 Today counts as due; yesterday counts as both due and overdue. Overdue is a subset
 of due: do not add the two counts. Future pending and skipped records contribute
@@ -99,12 +99,12 @@ The stored hash is excluded from normal queries and document serialization.
 
 Possible errors:
 
-| Status | Reason |
-| --- | --- |
-| 400 | Missing or invalid fields, extra fields, or malformed JSON |
-| 409 | Email is already registered, including simultaneous requests |
-| 429 | More than 20 registration attempts per IP in 15 minutes |
-| 500 | Unexpected server error |
+| Status | Reason                                                       |
+| ------ | ------------------------------------------------------------ |
+| 400    | Missing or invalid fields, extra fields, or malformed JSON   |
+| 409    | Email is already registered, including simultaneous requests |
+| 429    | More than 20 registration attempts per IP in 15 minutes      |
+| 500    | Unexpected server error                                      |
 
 Example duplicate-email response:
 
@@ -158,8 +158,8 @@ The user object contains only ID, name, and email. The service explicitly select
 password hash for `bcrypt.compare()`; it never includes the hash in the response.
 After password verification, the service issues an HS256 access token with a
 15-minute expiry. The login response includes `data.accessToken` alongside
-`data.user`. No cookie or server session is created. Token verification middleware
-is available but this stage does not protect problem routes.
+`data.user`. No cookie or server session is created. The Problem and Topic routers
+apply JWT verification middleware; health, registration, and login remain public.
 
 The payload contains only `sub` (the user's MongoDB ID), `iss`, `aud`, `iat`, and
 `exp`. Name, email, passwords, hashes, and the signing secret are excluded. JWTs
@@ -193,12 +193,12 @@ Unknown emails and incorrect passwords both return **401 Unauthorized**:
 }
 ```
 
-| Status | Reason |
-| --- | --- |
-| 400 | Missing or invalid fields, extra fields, or malformed JSON |
-| 401 | Unknown email or incorrect password |
-| 429 | More than 20 login attempts per IP in 15 minutes |
-| 500 | Unexpected server error |
+| Status | Reason                                                     |
+| ------ | ---------------------------------------------------------- |
+| 400    | Missing or invalid fields, extra fields, or malformed JSON |
+| 401    | Unknown email or incorrect password                        |
+| 429    | More than 20 login attempts per IP in 15 minutes           |
+| 500    | Unexpected server error                                    |
 
 Login has a separate in-memory rate limit from registration, with the same
 restart, multiple-process, and trusted-proxy limitations described above.
@@ -226,13 +226,13 @@ no endpoint-specific validation errors.
 
 Checkpoint 3, Stage 1 adds `userId` to `server/src/models/problem.model.js`:
 
-| Property | Schema behavior |
-| --- | --- |
-| Type | `mongoose.Schema.Types.ObjectId` |
-| Reference | `User` (the existing registered model name) |
-| Required | Yes, during normal document validation on create/save |
-| Index | Non-unique ascending `{ userId: 1 }` for user-based queries |
-| Default/backfill | None; existing ownerless records are not assigned an owner |
+| Property         | Schema behavior                                             |
+| ---------------- | ----------------------------------------------------------- |
+| Type             | `mongoose.Schema.Types.ObjectId`                            |
+| Reference        | `User` (the existing registered model name)                 |
+| Required         | Yes, during normal document validation on create/save       |
+| Index            | Non-unique ascending `{ userId: 1 }` for user-based queries |
+| Default/backfill | None; existing ownerless records are not assigned an owner  |
 
 Existing ownerless records remain readable directly in MongoDB or through the
 model, outside these authenticated APIs. Normal document saves fail required
@@ -243,9 +243,12 @@ the referenced account to exist. Multiple problems may reference the same user.
 
 Checkpoint 3, Stage 3 enforces ownership after authentication. Controllers pass
 `req.user.id` separately from request data. CREATE sets `userId` from that trusted
-identity, ignoring ownership fields and `_id` in the body. UPDATE accepts only
-the supported learning fields and rejects body-supplied ownership fields; it
-cannot modify `userId`.
+identity, ignoring ownership fields and `_id` in the body.
+
+UPDATE accepts only the supported `userLearningInfo` fields and
+`problemInfo.topicIds`. Supplied Topic IDs are checked against the authenticated
+owner. UPDATE cannot modify `userId` or associate a Problem with another user's
+Topic.
 
 LIST begins with `{ userId: ObjectId(req.user.id) }` in its aggregation `$match`
 and uses the same filter for counts. Search, filters, sorting, pagination, and
@@ -265,6 +268,147 @@ The November 17, 2026 Checkpoint 3, Stage 1 run passed all 50 tests with isolate
 MongoDB enabled and none skipped. Ownership tests verify persistence with a real
 user reference, the non-unique index, required/invalid ID validation, and unchanged
 ownerless records.
+
+## Topic management
+
+All Topic endpoints require `Authorization: Bearer <accessToken>`. The authenticated
+user is the owner; do not send `userId` or `normalizedName` in request bodies.
+Topic routes are mounted at `/api/topics`.
+
+### Create a Topic
+
+**POST `/api/topics`**
+
+Send `Content-Type: application/json`:
+
+```json
+{
+  "name": "Arrays",
+  "description": "Array fundamentals",
+  "parentTopicId": null
+}
+```
+
+`name` is required, trimmed, and must contain 2–50 characters. `description` is
+optional, nullable, trimmed, and limited to 500 characters. `parentTopicId` is
+optional and accepts a MongoDB ObjectId string or `null`; omitted or `null` means
+a root Topic. When a parent ID is supplied, that parent must belong to the same
+user. Extra fields, including `userId`, `normalizedName`, `_id`, timestamps and
+`__v`, are rejected with **400**.
+
+Response: **201 Created**, with `success: true`, message `Topic created`, and the
+created Topic document in `data`.
+
+### List Topics
+
+**GET `/api/topics`**
+
+Returns **200 OK** with `data` as a flat array containing only the authenticated
+user's Topics. Results are sorted by `name` ascending and then `_id` ascending.
+Each Topic carries `parentTopicId`; the endpoint does not return a nested tree.
+
+### Get one Topic
+
+**GET `/api/topics/:id`**
+
+Replace `:id` with a MongoDB ObjectId. Returns **200 OK** with message
+`Topic fetched` and the Topic in `data`. A malformed ID returns **400** with
+`Validation failed`; a missing or another user's Topic returns **404** with
+`Topic not found`.
+
+### Update a Topic
+
+**PATCH `/api/topics/:id`**
+
+Send at least one supported field:
+
+```json
+{
+  "name": "Array Fundamentals",
+  "description": "Updated description",
+  "parentTopicId": null
+}
+```
+
+All fields are optional, but the body cannot be empty. `name` and `description`
+use the same rules as CREATE. `parentTopicId` can be an owned Topic ID or `null`
+(to move the Topic to the root level). The new parent must belong to the same user.
+Self-parenting and any change that would create a hierarchy cycle return **400**
+with `Topic hierarchy cannot contain cycles`. Unknown and client-controlled fields
+are rejected with **400**. Successful updates return **200 OK** with message
+`Topic updated` and the updated Topic in `data`.
+
+### Delete a Topic
+
+**DELETE `/api/topics/:id`**
+
+A Topic can be deleted only when it has no child Topics and no Problem references.
+The reference check covers Problems across the database, so a reference from a
+Problem owned by another user also blocks deletion. The API does not cascade-delete
+children or modify Problems. The child/reference checks and final delete are separate
+database operations, not a cross-collection transaction; concurrent writes can race
+with these checks. Successful deletion returns **200 OK** with message
+`Topic deleted` and the deleted Topic in `data`.
+
+### Topic naming and hierarchy rules
+
+- Names are trimmed and normalized to lowercase for uniqueness checks.
+- The unique constraint is scoped by `userId`, `parentTopicId`, and `normalizedName`.
+  A user cannot create the same normalized name twice under the same parent (or
+  twice at the root level). Different users may use the same name, and a user may
+  reuse a name under different parents.
+- Parent Topics must be owned by the same user. Hierarchy cycles are rejected.
+- Deletion returns **409** with `Topic has child Topics` when children exist, or
+  `Topic is assigned to Problems` when a Problem references the Topic.
+
+Topic endpoint error summary:
+
+| Status | Reason                                                                                             |
+| ------ | -------------------------------------------------------------------------------------------------- |
+| 400    | Invalid body or ID, empty PATCH, unsupported fields, or hierarchy cycle                            |
+| 401    | Missing, invalid, or expired access token                                                          |
+| 404    | `Topic not found` or `Parent Topic not found` for missing/inaccessible Topics                      |
+| 409    | `Topic already exists at this level`, `Topic has child Topics`, or `Topic is assigned to Problems` |
+| 500    | Unexpected failure, returned as `Internal Server Error`                                            |
+
+The Topic model stores `normalizedName` as an internal field generated from `name`;
+clients must not supply it. Ordinary Topic queries exclude it. Because CREATE returns
+the newly created Mongoose document directly, its response may also contain the
+generated `normalizedName`; clients should treat that field as read-only.
+
+## Problem-topic associations
+
+A Problem can reference multiple Topics through `problemInfo.topicIds`. Each
+referenced Topic must exist and belong to the authenticated Problem owner. The
+Problem response contains Topic IDs, not populated Topic documents.
+
+During **POST `/api/problems`**, `problemInfo.topicIds` is optional and defaults
+to `[]`. Send an array of MongoDB ObjectId strings when assigning Topics. A
+malformed ID or duplicate ID (including duplicates that differ only by hex letter
+case) returns **400** with `Validation failed`. A well-formed but missing or
+foreign-owned Topic ID returns **404** with `Topic not found`; no Problem is
+inserted. There is no configured maximum array length in the current validator.
+
+During **PATCH `/api/problems/:id`**, include `problemInfo.topicIds` to replace
+the complete association list:
+
+```json
+{
+  "problemInfo": {
+    "topicIds": ["507f1f77bcf86cd799439011"]
+  }
+}
+```
+
+The update can be combined with supported `userLearningInfo` fields. Supplying
+`topicIds: []` explicitly clears all associations. Omitting `problemInfo.topicIds`
+leaves the existing associations unchanged. PATCH rejects malformed/duplicate
+IDs with **400** and missing/foreign-owned Topic IDs with **404**; a rejected
+association update leaves the existing Problem unchanged. The Problem update
+remains scoped to `{ _id, userId }` and is performed as one `findOneAndUpdate`.
+
+`GET /api/problems` does not currently accept a `topicIds` filter. Topic filtering
+is not part of the current list-query contract.
 
 ## Add a problem
 
@@ -289,9 +433,11 @@ Minimum body:
 }
 ```
 
-Optional fields: `problemInfo.description`, `problemInfo.tags`,
+Optional fields: `problemInfo.description`, `problemInfo.tags`, `problemInfo.topicIds`,
 `userLearningInfo.whatILearned`, `userLearningInfo.whatIStruggledWith`, and
-`userLearningInfo.mistake`. Each learning-text field allows up to 1,000 characters.
+`userLearningInfo.mistake`. `topicIds` defaults to `[]` and accepts multiple IDs of
+Topics owned by the authenticated user; see [Problem-topic associations](#problem-topic-associations).
+Each learning-text field allows up to 1,000 characters.
 Problem names must contain 3 to 100 characters after trimming.
 
 - `problemUrl` is a required absolute HTTP or HTTPS URL with a valid hostname.
@@ -316,7 +462,6 @@ Platforms: `leetcode`, `gfg`, `codechef`, `codeforces`, `other`.
 Difficulties: `easy`, `medium`, `hard`.
 
 Creation always sets confidence to `3` and ignores any supplied value.
-Topic references are not implemented.
 
 Response: **201 Created**
 
@@ -333,6 +478,7 @@ Response: **201 Created**
       "description": null,
       "platform": "leetcode",
       "difficulty": "easy",
+      "topicIds": [],
       "tags": []
     },
     "userLearningInfo": {
@@ -366,16 +512,16 @@ Results and all pagination totals include only the authenticated user's problems
 Search, filters, and sorting cannot expand access to another user's or an ownerless
 record. Client-supplied owner query parameters are rejected as unknown fields.
 
-| Parameter | Accepted values |
-| --- | --- |
-| `difficulty` | `easy`, `medium`, `hard` |
-| `platform` | One of the platforms listed above |
-| `tags` | Up to 20 comma-separated entries. Matches any tag, case-sensitively. Entries follow CREATE trimming, length and deduplication rules. Empty entries return 400. |
-| `search` | Literal case-insensitive substring of the problem name, up to 100 characters after trimming. A blank value omits the search filter. Regex punctuation is ordinary text. |
-| `page` | Integer of at least 1; default 1 |
-| `limit` | Integer from 1 to 100; default 10 |
-| `sortBy` | `difficulty`, `confidence`, `firstSolvedAt`, `lastSolvedAt` |
-| `order` | `asc` or `desc`; requires `sortBy`; defaults to ascending when sorting |
+| Parameter    | Accepted values                                                                                                                                                         |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `difficulty` | `easy`, `medium`, `hard`                                                                                                                                                |
+| `platform`   | One of the platforms listed above                                                                                                                                       |
+| `tags`       | Up to 20 comma-separated entries. Matches any tag, case-sensitively. Entries follow CREATE trimming, length and deduplication rules. Empty entries return 400.          |
+| `search`     | Literal case-insensitive substring of the problem name, up to 100 characters after trimming. A blank value omits the search filter. Regex punctuation is ordinary text. |
+| `page`       | Integer of at least 1; default 1                                                                                                                                        |
+| `limit`      | Integer from 1 to 100; default 10                                                                                                                                       |
+| `sortBy`     | `difficulty`, `confidence`, `firstSolvedAt`, `lastSolvedAt`                                                                                                             |
+| `order`      | `asc` or `desc`; requires `sortBy`; defaults to ascending when sorting                                                                                                  |
 
 Example:
 
@@ -439,17 +585,21 @@ Possible errors: **400** for an invalid ID; **404** if absent, owned by another 
 or ownerless; **500** for an
 unexpected failure.
 
-## Update learning fields
+## Update learning fields and Topic associations
 
 **PATCH `/api/problems/:id`**
 
 Authentication: Bearer access token required. Send `Content-Type: application/json`.
 
-Send at least one supported field inside `userLearningInfo`. Fields can be updated
-independently or together:
+Send at least one supported learning field inside `userLearningInfo`,
+or supply `problemInfo.topicIds` to replace the Topic association list. Both can
+be updated in the same request:
 
 ```json
 {
+  "problemInfo": {
+    "topicIds": ["507f1f77bcf86cd799439012"]
+  },
   "userLearningInfo": {
     "confidence": 4,
     "whatILearned": "Use a map to find the complement.",
@@ -459,29 +609,32 @@ independently or together:
 }
 ```
 
-| Field | Accepted value |
-| --- | --- |
-| `confidence` | Number from 0 to 5, inclusive |
-| `whatILearned` | String of at most 1,000 characters |
+| Field                | Accepted value                     |
+| -------------------- | ---------------------------------- |
+| `confidence`         | Number from 0 to 5, inclusive      |
+| `whatILearned`       | String of at most 1,000 characters |
 | `whatIStruggledWith` | String of at most 1,000 characters |
-| `mistake` | String of at most 1,000 characters |
+| `mistake`            | String of at most 1,000 characters |
 
-Only supplied fields are changed; omitted learning fields, solved dates, metadata,
-and ownership remain unchanged. `0` is a valid confidence, and `""` clears a text
-field. Text is not trimmed. Nulls and incorrect types are rejected.
+Only supplied fields are changed; omitted learning fields, Topic associations, solved dates,
+metadata, and ownership remain unchanged. Supplying `problemInfo.topicIds` replaces
+the full array; `[]` clears all Topic associations. `0` is a valid confidence, and
+`""` clears a learning-text field. Text is not trimmed. Nulls and incorrect types are rejected.
 
-Both the top-level body and `userLearningInfo` are strict. Empty updates,
-unsupported keys such as `notes`, solved dates, metadata, update operators, and
-ownership fields such as `userId` return 400, even alongside valid learning fields.
+The top-level body, `problemInfo`, and `userLearningInfo` objects are strict. Empty
+updates, unsupported keys such as `notes`, solved dates, metadata, update operators,
+and ownership fields such as `userId` return 400, even alongside valid fields.
+`problemInfo` accepts only `topicIds` in PATCH; other Problem metadata is not editable.
 Unlike CREATE, PATCH rejects body-supplied ownership fields rather than ignoring
 them. Validation failures never reach the update query and do not write any
 Problem data. Property names are case-sensitive.
 
 The controller passes validated input and the authenticated owner ID to the
-service. It builds a dotted-field `$set` from the four-field allowlist and retains
-one atomic `findOneAndUpdate` using `{ _id: id, userId }`, with Mongoose validators
-enabled. Another user's, ownerless, or missing problem returns 404 for a valid
-update body. There is no ownership assignment or migration.
+service. The service verifies every supplied Topic ID belongs to that owner, then
+builds a dotted-field `$set` for the Topic array and the four supported learning
+fields. It retains one atomic `findOneAndUpdate` using `{ _id: id, userId }`, with
+Mongoose validators enabled. Another user's, ownerless, or missing Problem returns
+404 for a valid update body. There is no ownership assignment or migration.
 
 Phase 1 verification: all 17 targeted integration tests and all 66 backend tests
 passed with isolated MongoDB enabled and none skipped. The invalid-body checks
@@ -506,10 +659,9 @@ Response: **200 OK** (problem fields abbreviated):
 }
 ```
 
-The message spelling matches the current code. Possible errors: **400** for
-invalid input, invalid ID, or no supported update; **404** if absent, owned by
-another user, or ownerless; **500**
-for unexpected failures.
+The message spelling matches the current code. Possible errors: **400** for invalid input, invalid ID, or no supported update;
+**404** if the Problem is absent, owned by another user, or ownerless, or if a
+referenced Topic is missing/foreign-owned (`Topic not found`); **500** for unexpected failures.
 
 ## Delete a problem
 
@@ -628,10 +780,10 @@ during the database read; it does not lock Problems against concurrent deletion.
 All three endpoints require `Authorization: Bearer <accessToken>`, a valid
 Revision ObjectId in `:id`, and a JSON body containing exactly the allowed fields:
 
-| Endpoint | Example body | Success message |
-| --- | --- | --- |
-| PATCH `/api/revisions/:id/complete` | `{"confidence":0,"expectedVersion":0}` | `Revision completed` |
-| PATCH `/api/revisions/:id/skip` | `{"expectedVersion":0}` | `Revision skipped` |
+| Endpoint                              | Example body                                        | Success message        |
+| ------------------------------------- | --------------------------------------------------- | ---------------------- |
+| PATCH `/api/revisions/:id/complete`   | `{"confidence":0,"expectedVersion":0}`              | `Revision completed`   |
+| PATCH `/api/revisions/:id/skip`       | `{"expectedVersion":0}`                             | `Revision skipped`     |
 | PATCH `/api/revisions/:id/reschedule` | `{"scheduledFor":"2026-12-01","expectedVersion":0}` | `Revision rescheduled` |
 
 `expectedVersion` is required: use the record's current `__v`. It must be a
@@ -653,14 +805,14 @@ use the messages listed above. Completion/skipping removes the record from
 pending queues while retaining history. No action creates a follow-up revision
 or changes Problem confidence, solve dates or learning fields.
 
-| Status | Public message / reason |
-| --- | --- |
-| 400 | `Validation failed`: invalid ID/body, missing fields or unknown fields |
-| 401 | `Authentication required`: missing/invalid authentication |
-| 404 | `Revision not found`: missing or foreign Revision |
-| 404 | `Problem not found`: missing/deleted/ownerless/foreign parent Problem |
-| 409 | `Revision state conflict`: stale version or completed/skipped Revision with an accessible parent |
-| 500 | `Internal Server Error`: sanitized unexpected failure |
+| Status | Public message / reason                                                                          |
+| ------ | ------------------------------------------------------------------------------------------------ |
+| 400    | `Validation failed`: invalid ID/body, missing fields or unknown fields                           |
+| 401    | `Authentication required`: missing/invalid authentication                                        |
+| 404    | `Revision not found`: missing or foreign Revision                                                |
+| 404    | `Problem not found`: missing/deleted/ownerless/foreign parent Problem                            |
+| 409    | `Revision state conflict`: stale version or completed/skipped Revision with an accessible parent |
+| 500    | `Internal Server Error`: sanitized unexpected failure                                            |
 
 General errors retain `{"success":false,"message":"Revision state conflict","errors":null}`;
 validation errors retain their `{field,message}` array. On 409, fetch history and
@@ -700,9 +852,7 @@ or a native error object. Successful response contracts are unchanged.
 {
   "success": false,
   "message": "Validation failed",
-  "errors": [
-    { "field": "email", "message": "Invalid email address" }
-  ]
+  "errors": [{ "field": "email", "message": "Invalid email address" }]
 }
 ```
 
@@ -725,16 +875,16 @@ General example (404 for missing, other-user, or ownerless Problem records):
 }
 ```
 
-| Status | General response message or behavior |
-| --- | --- |
-| 400 | `Invalid JSON body` for parse failures; `Invalid request body` for the CREATE body guard; existing invalid-ID `Bad Request` remains |
-| 401 | `Invalid email or password` for login; `Authentication required` for protected API credentials |
-| 404 | `Problem not found` or `Revision not found` for inaccessible records; `Route not found` for unmatched API routes or methods |
-| 409 | `Email is already registered`, `Revision scheduling conflict` or `Revision state conflict` |
-| 413 | `Request body too large` (existing JSON parser limit: 102,400 bytes) |
-| 415 | `Unsupported request charset` or `Unsupported request encoding` |
-| 429 | Existing endpoint-specific rate-limit message; `Retry-After` and rate-limit headers are preserved |
-| 500 | `Internal Server Error`; unexpected details are hidden |
+| Status | General response message or behavior                                                                                                                                      |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 400    | `Invalid JSON body` for parse failures; `Invalid request body` for the CREATE body guard; existing invalid-ID `Bad Request` remains                                       |
+| 401    | `Invalid email or password` for login; `Authentication required` for protected API credentials                                                                            |
+| 404    | `Problem not found`, `Revision not found`, `Topic not found`, or `Parent Topic not found` for inaccessible records; `Route not found` for unmatched API routes or methods |
+| 409    | `Email is already registered`, revision conflicts, `Topic already exists at this level`, `Topic has child Topics`, or `Topic is assigned to Problems`                     |
+| 413    | `Request body too large` (existing JSON parser limit: 102,400 bytes)                                                                                                      |
+| 415    | `Unsupported request charset` or `Unsupported request encoding`                                                                                                           |
+| 429    | Existing endpoint-specific rate-limit message; `Retry-After` and rate-limit headers are preserved                                                                         |
+| 500    | `Internal Server Error`; unexpected details are hidden                                                                                                                    |
 
 General responses have `errors: null`. Unsupported or unrecognized internal error
 messages are not forwarded blindly. Error normalization leaves the original error
@@ -745,9 +895,9 @@ Express's existing fallback behavior. The removed POST `/api/test` returns JSON
 404 with `Route not found`. Paths and query strings are not echoed in the body.
 
 JSON parsing precedes routers, so parser failures can return 400/413/415 before
-authentication. Once parsing succeeds, Problem authentication precedes validation
-and the not-found fallback, including for unmatched paths under `/api/problems`.
-Registration/login rate limiting still precedes their validators. If headers have
+authentication. Once parsing succeeds, Problem and Topic authentication precedes
+validation and the not-found fallback, including for unmatched paths under their
+API prefixes. Registration/login rate limiting still precedes their validators. If headers have
 already been sent, the error is delegated; a closed connection cannot be promised
 a new JSON response.
 
@@ -802,15 +952,16 @@ All authentication rejections have the same **401 Unauthorized** response:
 
 Database or JWT configuration failures use **500 Internal Server Error** with
 `errors: null`. No verification exception, configuration value, or database detail
-is exposed. All five Problem routes apply this middleware before route validators
-and controllers via `router.use(authenticate)`. Missing/invalid credentials return
-401 before Problem data access. Global JSON parsing still runs before routers, so
+is exposed. All five Problem routes and all five Topic routes apply this middleware before
+route validators and controllers via `router.use(authenticate)`. Missing/invalid
+credentials return 401 before Problem or Topic data access. Global JSON parsing still runs before routers, so
 malformed JSON can return 400 before authentication.
 
-After authentication, Problem services scope queries to `req.user.id` and exclude
-other users' and ownerless records. Frontend authentication is unchanged. All Problem endpoints
-can return the generic 401 above in addition to their documented errors. Health,
-registration, and login remain public.
+After authentication, Problem and Topic services scope their operations to
+`req.user.id`. Problem endpoints exclude other users' and ownerless records; Topic
+endpoints expose only the caller's Topics. Frontend authentication is unchanged.
+Problem and Topic endpoints can return the generic 401 above in addition to their
+documented errors. Health, registration, and login remain public.
 
 ## Manual Postman testing for JWT middleware
 
@@ -845,15 +996,30 @@ from the repository root with `npm run server`. No temporary probe server is nee
    still set to User A. Repeat searches/filters and paginated lists using both tokens;
    each account's records and totals must remain separate.
 
-| Case | How to test | Expected |
-| --- | --- | --- |
-| Missing token | Select No Auth and remove any Authorization header | 401 |
-| Malformed token | Set `Authorization: Bearer not-a-jwt`, or use `Basic abc` | 401 |
-| Tampered token | Change a character in the payload segment of the saved JWT, preserving its signature | 401 |
-| Expired token | Wait at least 15 minutes after login, or use the locally signed expired fixture below | 401 |
-| Wrong issuer | Use a locally signed fixture with a different issuer (below) | 401 |
-| Wrong audience | Use a locally signed fixture with a different audience (below) | 401 |
-| Deleted user | Log in again; delete only that disposable account in MongoDB Compass by `_id: ObjectId("<userId>")`; resend its unexpired token | 401 |
+8. Using User A's token, create a root Topic and a child Topic.
+   Test GET list, GET by ID, and PATCH. Verify both Topics belong only to User A.
+
+9. Try creating a duplicate normalized Topic name at the same hierarchy level:
+   expect 409. Try self-parenting or creating a hierarchy cycle: expect 400.
+
+10. Create a Problem with multiple owned Topic IDs. Verify GET returns those IDs.
+    PATCH with another list to replace the associations, then PATCH with
+    `topicIds: []` to clear them.
+
+11. Verify malformed and duplicate Topic IDs return 400, and missing or
+    foreign-owned Topic IDs return 404. With User B's token, attempt to access
+    User A's Topic and expect 404. Verify Topic deletion is blocked by child
+    Topics or Problem references with 409.
+
+| Case            | How to test                                                                                                                     | Expected |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| Missing token   | Select No Auth and remove any Authorization header                                                                              | 401      |
+| Malformed token | Set `Authorization: Bearer not-a-jwt`, or use `Basic abc`                                                                       | 401      |
+| Tampered token  | Change a character in the payload segment of the saved JWT, preserving its signature                                            | 401      |
+| Expired token   | Wait at least 15 minutes after login, or use the locally signed expired fixture below                                           | 401      |
+| Wrong issuer    | Use a locally signed fixture with a different issuer (below)                                                                    | 401      |
+| Wrong audience  | Use a locally signed fixture with a different audience (below)                                                                  | 401      |
+| Deleted user    | Log in again; delete only that disposable account in MongoDB Compass by `_id: ObjectId("<userId>")`; resend its unexpired token | 401      |
 
 To create the wrong-issuer, wrong-audience, and expired fixtures quickly, open
 another PowerShell terminal in `server/`, set the registered user's ID, and run:
@@ -877,5 +1043,5 @@ Use each printed development token as the Problem request's Bearer token. These 
 are signed locally with the same key, so issuer/audience failures exercise claim
 checks rather than a signature mismatch. Do not paste secrets or real tokens
 into online JWT tools, shared Postman environments, or committed files.
-All `/api/problems` endpoints require a valid token; `/api/health` and the
-registration/login endpoints remain public.
+All `/api/problems` and `/api/topics` endpoints require a valid token.
+`/api/health` and the registration/login endpoints remain public.

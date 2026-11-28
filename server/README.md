@@ -1,10 +1,10 @@
 # Recall Backend
 
 This is the backend for Recall. It handles user registration, login credential
-verification, JWT issuance and verification, and APIs for saving and listing DSA problems. Login
+verification, JWT issuance and verification, and APIs for saving, organizing, and revising DSA problems. Users can create
+hierarchical Topics and associate multiple owned Topics with a Problem. Login
 returns a signed access token; reusable JWT verification middleware is implemented.
-Problem APIs require Bearer authentication and enforce per-user ownership. New
-problems derive `userId` exclusively from the authenticated identity.
+Problem and Topic APIs require Bearer authentication and enforce per-user ownership.
 
 ## Technologies used
 
@@ -22,13 +22,13 @@ server/
     config/        Database connection and JWT configuration
     controllers/   Request and response handling
     middleware/    JWT authentication, error handling, and authentication request limits
-    models/        User and Problem schemas
-    routes/        API endpoints
-    services/      Registration, login, and problem operations
-    validators/    Input checks
+    models/        User, Problem, Topic, and Revision schemas
+    routes/        Auth, Problem, Topic, Revision, Progress, and health endpoints
+    services/      Authentication, Problem, Topic, Revision, and Progress operations
+    validators/    Request and field validation
     app.js         Express app setup
     server.js      Database connection and server startup
-  tests/           Authentication, ownership schema, and two-user authorization tests
+  tests/           Unit and isolated-MongoDB integration tests for auth, Problems, Topics, Revisions, and Progress
 ```
 
 ## Install and configure
@@ -75,29 +75,35 @@ Restart the server after changing `.env`.
 
 ## Available endpoints
 
-| Method | Endpoint | Purpose |
-| --- | --- | --- |
-| POST | `/api/auth/register` | Create an account |
-| POST | `/api/auth/login` | Verify credentials and return an access token and safe user details |
-| GET | `/api/health` | Check that the API responds |
-| GET | `/api/progress/summary` | Authenticated owned Problem, due, overdue and completed-revision counts; no query parameters |
-| POST | `/api/problems` | Add a problem |
-| GET | `/api/problems` | List, search, filter, sort, and paginate problems |
-| GET | `/api/problems/:id` | Get one problem |
-| PATCH | `/api/problems/:id` | Update confidence and the three supported learning-text fields |
-| DELETE | `/api/problems/:id` | Delete a problem |
-| POST | `/api/revisions` | Schedule one revision for an owned Problem |
-| GET | `/api/revisions?problemId=<id>` | Read that Problem's revision history in number order |
-| GET | `/api/revisions/due?page=1&limit=10` | Pending revisions scheduled on or before UTC midnight today |
-| GET | `/api/revisions/overdue?page=1&limit=10` | Pending revisions scheduled before UTC midnight today |
-| PATCH | `/api/revisions/:id/complete` | Complete a pending revision with confidence |
-| PATCH | `/api/revisions/:id/skip` | Skip a pending revision |
-| PATCH | `/api/revisions/:id/reschedule` | Change a pending revision's scheduled date |
+| Method | Endpoint                                 | Purpose                                                                                      |
+| ------ | ---------------------------------------- | -------------------------------------------------------------------------------------------- |
+| POST   | `/api/auth/register`                     | Create an account                                                                            |
+| POST   | `/api/auth/login`                        | Verify credentials and return an access token and safe user details                          |
+| GET    | `/api/health`                            | Check that the API responds                                                                  |
+| GET    | `/api/progress/summary`                  | Authenticated owned Problem, due, overdue and completed-revision counts; no query parameters |
+| POST   | `/api/problems`                          | Add a problem                                                                                |
+| GET    | `/api/problems`                          | List, search, filter, sort, and paginate problems                                            |
+| GET    | `/api/problems/:id`                      | Get one problem                                                                              |
+| PATCH  | `/api/problems/:id`                      | Update supported learning fields and/or replace Topic associations                           |
+| DELETE | `/api/problems/:id`                      | Delete a problem                                                                             |
+| POST   | `/api/topics`                            | Create a Topic                                                                               |
+| GET    | `/api/topics`                            | List the authenticated user's Topics                                                         |
+| GET    | `/api/topics/:id`                        | Get one owned Topic                                                                          |
+| PATCH  | `/api/topics/:id`                        | Update Topic name, description, or parent                                                    |
+| DELETE | `/api/topics/:id`                        | Delete an unreferenced Topic without children                                                |
+| POST   | `/api/revisions`                         | Schedule one revision for an owned Problem                                                   |
+| GET    | `/api/revisions?problemId=<id>`          | Read that Problem's revision history in number order                                         |
+| GET    | `/api/revisions/due?page=1&limit=10`     | Pending revisions scheduled on or before UTC midnight today                                  |
+| GET    | `/api/revisions/overdue?page=1&limit=10` | Pending revisions scheduled before UTC midnight today                                        |
+| PATCH  | `/api/revisions/:id/complete`            | Complete a pending revision with confidence                                                  |
+| PATCH  | `/api/revisions/:id/skip`                | Skip a pending revision                                                                      |
+| PATCH  | `/api/revisions/:id/reschedule`          | Change a pending revision's scheduled date                                                   |
 
-Every Problem endpoint requires `Authorization: Bearer <accessToken>`. Health,
-registration, and login remain public. The Problem integration tests exercise
-CREATE validation, literal search, matches-any tag filtering, and deterministic
-pagination against isolated MongoDB. See the [API reference](../docs/api.md).
+Every Problem and Topic endpoint requires `Authorization: Bearer <accessToken>`.
+Health, registration, and login remain public. The Problem integration tests cover
+CREATE validation, literal search, matches-any tag filtering, deterministic
+pagination, two-user ownership, and Topic association rules against isolated
+MongoDB. See the [API reference](../docs/api.md).
 
 ## Revision foundation
 
@@ -196,7 +202,7 @@ To include them, point that variable to your local MongoDB executable. For examp
 in PowerShell (replace the path with yours):
 
 ```powershell
-$env:MONGOD_BINARY = 'C:\Program Files\MongoDB\Server\8.3\bin\mongod.exe'
+$env:MONGOD_BINARY = 'C:\Program Files\MongoDB\Server\8.2\bin\mongod.exe'
 npm test --prefix server
 ```
 
@@ -204,6 +210,10 @@ Set this variable in your terminal, not in `.env`. Each database test starts its
 own MongoDB process on a random local port with a temporary data folder. They never
 use the app's database URL. Each stops its process and removes its test folder
 afterward.
+
+The latest recorded full backend run passed 189 tests with 0 failures and 0 skips,
+with isolated MongoDB enabled. Earlier checkpoint runs below are retained as historical
+verification milestones.
 
 The Checkpoint 2, Stage 3 run on November 17, 2026 passed all 46 tests with isolated MongoDB
 enabled and none skipped.
@@ -249,13 +259,14 @@ Checkpoint 3, Stage 3 enforces ownership in the controllers and services:
   pagination; aggregation and `countDocuments` share that filter.
 - GET, UPDATE, and DELETE use `{ _id: id, userId }`. Writes are scoped in the
   database operation itself. Missing, other-user, and ownerless records return 404.
-- UPDATE builds a dotted-field `$set` only for supplied `confidence`, `whatILearned`,
-  `whatIStruggledWith`, and `mistake`. The validator enforces confidence 0–5 and a
-  1,000-character limit on each text field. Omitted fields remain unchanged; `0`
-  and empty strings are valid. Both body levels are strict: unsupported fields,
-  including ownership fields and `notes`, return 400 before the update query.
-  The controller passes `req.validatedBody`; the owner-scoped atomic write and
-  Mongoose validators are retained. Unlike CREATE, PATCH rejects ownership fields.
+- UPDATE supports the four allowed `userLearningInfo` fields and
+  `problemInfo.topicIds`. Supplied Topic IDs must belong to the authenticated
+  owner. The service builds dotted-field `$set` operations only for supplied
+  fields. Omitted fields remain unchanged; `topicIds: []` clears all associations.
+  Confidence accepts 0–5, and learning-text fields allow up to 1,000 characters.
+  The top-level body and both nested objects are strict: unsupported fields, including ownership fields
+  and `notes`, return 400 before the update query. The owner-scoped atomic write
+  and Mongoose validators are retained.
 
 Ownerless records stay in MongoDB without assignment or migration and are excluded
 from every user's API access and counts. The schema's `ref` alone is not an access
@@ -268,13 +279,72 @@ ownerless record after model initialization and a rejected save.
 The Checkpoint 3, Stage 1 run on November 17, 2026 passed all 50 tests with both
 isolated database tests enabled and none skipped.
 
+## Topic management and Problem associations
+
+`src/models/topic.model.js` stores Topics with an owning `userId`, a trimmed `name`,
+a generated lowercase `normalizedName`, an optional `description`, and an optional
+`parentTopicId`. A Topic belongs to one user. `normalizedName` is excluded from
+ordinary Topic queries and is not accepted from API clients. The CREATE controller
+returns the newly created Mongoose document directly, so its response may include
+the generated `normalizedName`; treat it as read-only.
+
+The unique compound index is `{ userId: 1, parentTopicId: 1, normalizedName: 1 }`.
+This makes names case-insensitively unique for one user at the same hierarchy level.
+Different users can use the same name, and the same user can reuse a name beneath
+different parents. GET `/api/topics` returns a flat, name-sorted list with
+`parentTopicId` references; it does not build a nested tree.
+
+The five routes are mounted at `/api/topics`, and `router.use(authenticate)` runs
+before their validators and controllers:
+
+- `POST /api/topics` creates a root or child Topic. `name` is required (2–50
+  characters); `description` is optional/nullable (up to 500 characters); and
+  `parentTopicId` is optional/nullable.
+- `GET /api/topics` lists only the authenticated user's Topics.
+- `GET /api/topics/:id` reads one owned Topic.
+- `PATCH /api/topics/:id` accepts a nonempty subset of `name`, `description`, and
+  `parentTopicId`; `parentTopicId: null` moves the Topic to the root level.
+- `DELETE /api/topics/:id` deletes only a Topic with no children and no Problem
+  references. Deletion does not cascade.
+
+Parent Topics must belong to the same user. Self-parenting and hierarchy cycles
+return 400. Duplicate normalized names at one hierarchy level return 409. Missing
+or foreign Topics return 404. Deletion returns 409 when child Topics exist or when
+any Problem in the database references the Topic, including a Problem owned by
+another user. The child/reference checks and final delete are separate operations;
+they are not protected by a cross-collection transaction against concurrent writes.
+
+The Problem schema defines `problemInfo.topicIds` as an ObjectId array referencing
+`Topic`, defaulting to `[]`, with a duplicate-ID model validator. The Problem
+validators accept an optional array of 24-character hexadecimal ID strings and
+reject duplicate IDs case-insensitively. The service then confirms that every ID
+belongs to the authenticated owner before creating or updating a Problem. A
+missing or foreign-owned Topic returns 404 `Topic not found`.
+
+CREATE accepts multiple owned Topic IDs. PATCH can update Topic associations alone
+or together with supported learning fields. Supplying `problemInfo.topicIds`
+replaces the entire array; an empty array clears all associations, while omitting
+the field preserves the existing associations. The service uses an owner-scoped
+atomic Problem update. The current Problem list query does not support filtering
+by Topic ID, and Problem responses contain Topic IDs rather than populated Topic
+objects.
+
+Relevant tests include `topic.test.js`, `topic.validator.test.js`,
+`topic.integration.test.js`, `topic-service.integration.test.js`,
+`problem-authorization.integration.test.js`, and
+`problem-ownership.integration.test.js`. With `MONGOD_BINARY` configured, these
+exercise model constraints, validator behavior, owner isolation, hierarchy cycle
+prevention, duplicate names, deletion restrictions, multiple associations,
+replace/clear semantics, and rejection of foreign or malformed Topic IDs.
+
 ## JWT verification middleware
 
 `src/middleware/auth.middleware.js` exports `authenticate`. In Checkpoint 3,
 Stage 2, `src/routes/problem.routes.js` applies `router.use(authenticate)` before
-all five route declarations, their validators, and their controllers. Health,
-registration, and login are mounted separately and remain public. The controllers
-and services enforce ownership after authentication succeeds.
+all five Problem route declarations, their validators, and their controllers.
+`src/routes/topic.routes.js` applies the same middleware before all five Topic routes.
+Health, registration, and login are mounted separately and remain public. The
+controllers and services enforce ownership after authentication succeeds.
 
 1. Read `Authorization: Bearer <token>` (case-insensitive scheme; one credential).
 2. Verify with the decoded configured secret and `algorithms: ["HS256"]`, the
@@ -297,6 +367,8 @@ real login token, deletes that account, and checks the same token returns 401.
 The isolated registration integration test also checks missing/invalid tokens on
 all five Problem routes before Problem database calls, successful CRUD through the
 existing controllers with a login token, and public health/register/login access.
+Topic HTTP integration tests additionally verify that Topic routes reject missing
+credentials and prevent cross-user Topic reads and deletes.
 The Checkpoint 3, Stage 2 run on November 18, 2026 passed all 54 tests with isolated
 MongoDB enabled and none skipped.
 `tests/problem-authorization.integration.test.js` registers and logs in two users,
