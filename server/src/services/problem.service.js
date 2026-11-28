@@ -1,7 +1,26 @@
 import mongoose from "mongoose";
 import Problem from "../models/problem.model.js";
 
+import Topic from "../models/topic.model.js";
+
+async function assertOwnedTopicIds(topicIds, userId) {
+  if (!topicIds || topicIds.length === 0) return;
+
+  const distinctIds = [...new Set(topicIds.map((id) => id.toString()))];
+
+  const ownedTopics = await Topic.find({
+    _id: { $in: distinctIds },
+    userId,
+  })
+    .select("_id")
+    .lean();
+
+  if (ownedTopics.length !== distinctIds.length) {
+    throw Object.assign(new Error("Topic not found"), { statusCode: 404 });
+  }
+}
 export const createProblemService = async (problemData, userId) => {
+  await assertOwnedTopicIds(problemData.problemInfo.topicIds, userId);
   try {
     const problem = await Problem.create({
       // Accept problem content only; ownership always comes from authentication.
@@ -146,6 +165,12 @@ export const updateProblemService = async (id, data, userId) => {
     }
 
     const updatedData = {};
+
+    const topicIds = data.problemInfo?.topicIds;
+    if (topicIds !== undefined) {
+      await assertOwnedTopicIds(topicIds, userId);
+      updatedData["problemInfo.topicIds"] = topicIds;
+    }
     const supportedFields = ["confidence", "whatILearned", "whatIStruggledWith", "mistake"];
     for (const field of supportedFields) {
       if (data.userLearningInfo?.[field] !== undefined) {

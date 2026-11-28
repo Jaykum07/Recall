@@ -1,6 +1,7 @@
-import express from "express";
+﻿import express from "express";
 import healthRouter from "./routes/health.routes.js";
 import problemRouter from "./routes/problem.routes.js";
+import topicRouter from "./routes/topic.routes.js";
 import revisionRouter from "./routes/revision.routes.js";
 import progressRouter from "./routes/progress.routes.js";
 import { errorMiddleware } from "./middleware/error.middleware.js";
@@ -20,6 +21,7 @@ app.use(logger);
 app.use("/api", healthRouter);
 app.use("/api/auth", authRouter);
 app.use("/api/problems", problemRouter);
+app.use("/api/topics", topicRouter);
 app.use("/api/revisions", revisionRouter);
 app.use("/api/progress", progressRouter);
 

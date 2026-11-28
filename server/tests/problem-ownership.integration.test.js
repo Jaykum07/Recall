@@ -104,6 +104,64 @@ test("Problem ownership schema in isolated MongoDB", {
     assert.equal(await collection.countDocuments(), before);
   });
 
+  await t.test(
+    "topicIds default to an empty array and support multiple Topic references",
+    async () => {
+      const withoutTopics = await Problem.create({
+        ...problemData,
+        userId: user._id,
+      });
+
+      assert.deepEqual(withoutTopics.problemInfo.topicIds, []);
+
+      const topicIds = [
+        new mongoose.Types.ObjectId(),
+        new mongoose.Types.ObjectId(),
+      ];
+
+      const withTopics = await Problem.create({
+        ...problemData,
+        userId: user._id,
+        problemInfo: {
+          ...problemData.problemInfo,
+          topicIds,
+        },
+      });
+
+      const stored = await collection.findOne({ _id: withTopics._id });
+
+      assert.deepEqual(
+        stored.problemInfo.topicIds.map((id) => id.toString()),
+        topicIds.map((id) => id.toString())
+      );
+    }
+  );
+
+  await t.test(
+    "duplicate topicIds fail model validation without inserting",
+    async () => {
+      const topicId = new mongoose.Types.ObjectId();
+      const before = await collection.countDocuments();
+
+      await assert.rejects(
+        Problem.create({
+          ...problemData,
+          userId: user._id,
+          problemInfo: {
+            ...problemData.problemInfo,
+            topicIds: [topicId, topicId],
+          },
+        }),
+        (error) => {
+          assert.equal(error.name, "ValidationError");
+          assert.ok(error.errors["problemInfo.topicIds"]);
+          return true;
+        }
+      );
+
+      assert.equal(await collection.countDocuments(), before);
+    }
+  );
   await t.test("existing ownerless records stay readable and unchanged without automatic assignment", async () => {
     const legacy = await Problem.findById(legacyId);
     assert.ok(legacy);

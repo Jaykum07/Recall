@@ -523,4 +523,245 @@ test("Problem APIs enforce ownership for two authenticated users in isolated Mon
       await checkPages({ sortBy, order: "desc" }, [...ids].reverse());
     }
   });
+
+  await t.test("Topic HTTP CRUD is authenticated and user-scoped", async () => {
+    const unauthenticated = await request(app).get("/api/topics");
+    assert.equal(unauthenticated.status, 401);
+
+    const createdA = await send(a, "post", "/api/topics")
+      .send({ name: "HTTP Arrays" });
+
+    assert.equal(createdA.status, 201);
+
+    const createdB = await send(b, "post", "/api/topics")
+      .send({ name: "Private HTTP Topic" });
+
+    assert.equal(createdB.status, 201);
+
+    const topicA = createdA.body.data;
+    const topicB = createdB.body.data;
+
+    const listed = await send(a, "get", "/api/topics");
+
+    assert.equal(listed.status, 200);
+    assert.ok(
+      listed.body.data.every((topic) => topic.userId === a.id)
+    );
+
+    const foreignRead = await send(
+      a,
+      "get",
+      `/api/topics/${topicB._id}`
+    );
+
+    assert.equal(foreignRead.status, 404);
+    assert.equal(foreignRead.body.message, "Topic not found");
+
+    const updated = await send(
+      a,
+      "patch",
+      `/api/topics/${topicA._id}`
+    ).send({ name: "HTTP Arrays Updated" });
+
+    assert.equal(updated.status, 200);
+    assert.equal(updated.body.data.name, "HTTP Arrays Updated");
+  });
+
+  await t.test("Problem APIs enforce Topic ownership on create and update", async () => {
+    const ownedTopic1Response = await send(a, "post", "/api/topics")
+      .send({ name: "Association Topic One" });
+
+    const ownedTopic2Response = await send(a, "post", "/api/topics")
+      .send({ name: "Association Topic Two" });
+
+    const foreignTopicResponse = await send(b, "post", "/api/topics")
+      .send({ name: "Foreign Association Topic" });
+
+    assert.equal(ownedTopic1Response.status, 201);
+    assert.equal(ownedTopic2Response.status, 201);
+    assert.equal(foreignTopicResponse.status, 201);
+
+    const ownedTopic1 = ownedTopic1Response.body.data._id;
+    const ownedTopic2 = ownedTopic2Response.body.data._id;
+    const foreignTopic = foreignTopicResponse.body.data._id;
+    const missingTopic = new mongoose.Types.ObjectId().toString();
+
+    // A user can assign multiple Topics they own.
+    const problem = await create(
+      a,
+      content("Problem with multiple Topics", {
+        topicIds: [ownedTopic1, ownedTopic2],
+      })
+    );
+
+    assert.deepEqual(
+      problem.problemInfo.topicIds,
+      [ownedTopic1, ownedTopic2]
+    );
+
+    // A foreign Topic cannot be assigned during creation.
+    const beforeInvalidCreates = await collection.countDocuments({
+      userId: new mongoose.Types.ObjectId(a.id),
+    });
+
+    for (const topicIds of [[foreignTopic], [missingTopic]]) {
+      const response = await send(a, "post", "/api/problems")
+        .send(content("Rejected Topic assignment", { topicIds }));
+
+      assert.equal(response.status, 404);
+      assert.equal(response.body.message, "Topic not found");
+    }
+
+    assert.equal(
+      await collection.countDocuments({
+        userId: new mongoose.Types.ObjectId(a.id),
+      }),
+      beforeInvalidCreates
+    );
+
+    // PATCH can replace the association without changing learning information.
+    const replaced = await send(
+      a,
+      "patch",
+      `/api/problems/${problem._id}`
+    ).send({
+      problemInfo: {
+        topicIds: [ownedTopic2],
+      },
+    });
+
+    assert.equal(replaced.status, 200);
+    assert.deepEqual(replaced.body.data.problemInfo.topicIds, [ownedTopic2]);
+
+    // A foreign Topic cannot be assigned during PATCH.
+    const rejectedPatch = await send(
+      a,
+      "patch",
+      `/api/problems/${problem._id}`
+    ).send({
+      problemInfo: {
+        topicIds: [foreignTopic],
+      },
+    });
+
+    assert.equal(rejectedPatch.status, 404);
+    assert.equal(rejectedPatch.body.message, "Topic not found");
+
+    const unchanged = await collection.findOne({
+      _id: new mongoose.Types.ObjectId(problem._id),
+    });
+
+    assert.deepEqual(
+      unchanged.problemInfo.topicIds.map((id) => id.toString()),
+      [ownedTopic2]
+    );
+
+    // Empty array explicitly clears all Topic associations.
+    const cleared = await send(
+      a,
+      "patch",
+      `/api/problems/${problem._id}`
+    ).send({
+      problemInfo: {
+        topicIds: [],
+      },
+    });
+
+    assert.equal(cleared.status, 200);
+    assert.deepEqual(cleared.body.data.problemInfo.topicIds, []);
+
+    // Invalid and duplicate IDs are rejected before database updates.
+    for (const topicIds of [
+      ["invalid-topic-id"],
+      [ownedTopic1, ownedTopic1],
+    ]) {
+      const response = await send(
+        a,
+        "patch",
+        `/api/problems/${problem._id}`
+      ).send({
+        problemInfo: {
+          topicIds,
+        },
+      });
+
+      assert.equal(response.status, 400);
+      assert.equal(response.body.message, "Validation failed");
+    }
+
+    const finalProblem = await collection.findOne({
+      _id: new mongoose.Types.ObjectId(problem._id),
+    });
+
+    assert.deepEqual(finalProblem.problemInfo.topicIds, []);
+  });
+
+  await t.test("Topic DELETE enforces ownership and reference restrictions", async () => {
+    // A parent cannot be deleted while it has children.
+    const parentResponse = await send(a, "post", "/api/topics")
+      .send({ name: "Delete Guard Parent" });
+
+    assert.equal(parentResponse.status, 201);
+    const parentId = parentResponse.body.data._id;
+
+    const childResponse = await send(a, "post", "/api/topics")
+      .send({ name: "Delete Guard Child", parentTopicId: parentId });
+
+    assert.equal(childResponse.status, 201);
+
+    const blockedParent = await send(a, "delete", `/api/topics/${parentId}`);
+    assert.equal(blockedParent.status, 409);
+    assert.equal(blockedParent.body.message, "Topic has child Topics");
+
+    // Once the child is removed, the parent can be deleted.
+    const deletedChild = await send(
+      a,
+      "delete",
+      `/api/topics/${childResponse.body.data._id}`
+    );
+
+    assert.equal(deletedChild.status, 200);
+
+    const deletedParent = await send(a, "delete", `/api/topics/${parentId}`);
+    assert.equal(deletedParent.status, 200);
+
+    // A Topic referenced by a Problem cannot be deleted.
+    const referencedResponse = await send(a, "post", "/api/topics")
+      .send({ name: "Delete Guard Referenced" });
+
+    assert.equal(referencedResponse.status, 201);
+
+    await create(
+      a,
+      content("Problem prevents Topic deletion", {
+        topicIds: [referencedResponse.body.data._id],
+      })
+    );
+
+    const blockedReference = await send(
+      a,
+      "delete",
+      `/api/topics/${referencedResponse.body.data._id}`
+    );
+
+    assert.equal(blockedReference.status, 409);
+    assert.equal(blockedReference.body.message, "Topic is assigned to Problems");
+
+    // Another user cannot delete this Topic.
+    const foreignResponse = await send(b, "post", "/api/topics")
+      .send({ name: "Foreign Delete Guard" });
+
+    assert.equal(foreignResponse.status, 201);
+
+    const foreignId = foreignResponse.body.data._id;
+
+    const denied = await send(a, "delete", `/api/topics/${foreignId}`);
+    assert.equal(denied.status, 404);
+
+    const stillExists = await send(b, "get", `/api/topics/${foreignId}`);
+    assert.equal(stillExists.status, 200);
+
+    const ownerDelete = await send(b, "delete", `/api/topics/${foreignId}`);
+    assert.equal(ownerDelete.status, 200);
+  });
 });

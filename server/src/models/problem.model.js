@@ -44,12 +44,20 @@ const problemSchema = new mongoose.Schema(
           enum: ["easy", "medium", "hard"],
           required: true,
         },
-        // topicIds: [
-        //   {
-        //     type: mongoose.Schema.Types.ObjectId,
-        //     ref: "Topic",
-        //   },
-        // ],
+        topicIds: {
+          type: [
+            {
+              type: mongoose.Schema.Types.ObjectId,
+              ref: "Topic",
+            },
+          ],
+          default: () => [],
+          validate: {
+            validator: (ids) =>
+              ids.length === new Set(ids.map((id) => id.toString())).size,
+            message: "Duplicate Topic IDs are not allowed",
+          },
+        },
         tags: {
           type: [{ type: String, cast: false, trim: true }],
           required: true,
