@@ -214,6 +214,16 @@ npm start --prefix server
 
 The server connects to MongoDB before listening on the configured port.
 
+Login and registration each allow 20 requests per IP per 15 minutes. Their
+separate counters use the existing MongoDB connection and are shared across
+backend instances using the same database. Expired windows reset on the next
+request, and a TTL index eventually removes expired counters. If the rate-limit
+store is unavailable, these requests fail closed with a generic 500 response.
+The database account needs permission to create the `auth_rate_limits` collection
+and its TTL index, and to read and write its counters.
+Express does not trust forwarded IP headers by default. A reverse-proxy deployment
+must explicitly configure its trusted proxies before using forwarded client IPs.
+
 ## Run tests
 
 From the project root:
@@ -243,7 +253,7 @@ MongoDB multi-document transactions require a replica set or sharded cluster.
 Production deployment needs an appropriate replica-set topology for availability
 and transaction support.
 
-The latest recorded full backend run passed 196 tests with 0 failures and 0 skips,
+The latest recorded full backend run passed 203 tests with 0 failures and 0 skips,
 with isolated MongoDB enabled. Earlier checkpoint runs below are retained as historical
 verification milestones.
 

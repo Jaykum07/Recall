@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import bcrypt from "bcrypt";
-import { ipKeyGenerator } from "express-rate-limit";
+import { MemoryStore } from "express-rate-limit";
 import request from "supertest";
 import app from "../src/app.js";
 import User from "../src/models/user.model.js";
-import { registrationRateLimiter } from "../src/middleware/auth-rate-limit.middleware.js";
+import { MongoRateLimitStore } from "../src/middleware/mongo-rate-limit.store.js";
 
 const validInput = {
   name: "  Jay  ",
@@ -13,10 +13,11 @@ const validInput = {
   password: "example-only-long-password",
 };
 
-beforeEach(() => {
-  for (const ip of ["127.0.0.1", "::ffff:127.0.0.1", "::1"]) {
-    registrationRateLimiter.resetKey(ipKeyGenerator(ip));
-  }
+beforeEach((t) => {
+  const store = new MemoryStore();
+  store.init({ windowMs: 15 * 60 * 1000 });
+  t.mock.method(MongoRateLimitStore.prototype, "increment", (key) => store.increment(key));
+  t.after(() => store.shutdown());
 });
 
 test("registration normalizes identity, hashes the unchanged password, and returns only safe fields", async (t) => {

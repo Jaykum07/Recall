@@ -137,9 +137,12 @@ Example duplicate-email response:
 }
 ```
 
-Registration limits are stored in memory and reset when the server restarts.
-They are not shared between server processes. A reverse-proxy deployment needs
-careful trusted-proxy configuration before relying on client-IP limits.
+Registration counters are stored in MongoDB and shared by backend instances using
+the same database. Expired windows reset on the next request, and a TTL index
+eventually removes expired counters. If the store is unavailable, requests fail
+with a generic 500 before registration handling. Client IPs follow Express's
+existing proxy settings. Configure trusted proxies explicitly for a reverse-proxy
+deployment before relying on forwarded client IPs.
 
 ## Log in
 
@@ -221,8 +224,8 @@ Unknown emails and incorrect passwords both return **401 Unauthorized**:
 | 429    | More than 20 login attempts per IP in 15 minutes           |
 | 500    | Unexpected server error                                    |
 
-Login has a separate in-memory rate limit from registration, with the same
-restart, multiple-process, and trusted-proxy limitations described above.
+Login has a separate MongoDB-backed rate limit from registration, with the same
+shared-store, failure, and trusted-proxy behavior described above.
 Unknown emails still trigger a bcrypt comparison to reduce timing differences.
 
 ## Check API health

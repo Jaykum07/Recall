@@ -3,24 +3,31 @@ import { randomBytes } from "node:crypto";
 import { beforeEach, test } from "node:test";
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
-import { ipKeyGenerator } from "express-rate-limit";
+import { MemoryStore } from "express-rate-limit";
 import request from "supertest";
 import app from "../src/app.js";
 import User from "../src/models/user.model.js";
-import { loginRateLimiter } from "../src/middleware/auth-rate-limit.middleware.js";
+import { MongoRateLimitStore } from "../src/middleware/mongo-rate-limit.store.js";
 
 const password = "  example-only-login-password  ";
 const passwordHash = await bcrypt.hash(password, 12);
 const user = new User({ name: "Jay", email: "jay@example.com", passwordHash });
 const validInput = { email: "  JAY@example.com  ", password };
 
-beforeEach(() => {
+beforeEach((t) => {
   process.env.JWT_SECRET = randomBytes(32).toString("hex");
   process.env.JWT_ISSUER = "recall-test-api";
   process.env.JWT_AUDIENCE = "recall-test-client";
-  for (const ip of ["127.0.0.1", "::ffff:127.0.0.1", "::1"]) {
-    loginRateLimiter.resetKey(ipKeyGenerator(ip));
-  }
+  const stores = new Map();
+  t.mock.method(MongoRateLimitStore.prototype, "increment", function (key) {
+    if (!stores.has(this.prefix)) {
+      const store = new MemoryStore();
+      store.init({ windowMs: this.windowMs });
+      stores.set(this.prefix, store);
+    }
+    return stores.get(this.prefix).increment(key);
+  });
+  t.after(() => stores.forEach((store) => store.shutdown()));
 });
 
 const mockLookup = (t, result) => t.mock.method(User, "findOne", (filter) => {
