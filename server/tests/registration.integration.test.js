@@ -1,17 +1,11 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { spawn } from "node:child_process";
-import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
-import net from "node:net";
-import os from "node:os";
-import path from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
 import bcrypt from "bcrypt";
 import express from "express";
 import jwt from "jsonwebtoken";
 import mongoose from "mongoose";
+import { startTestMongoDB } from "./helpers/mongodb.js";
 import request from "supertest";
 import app from "../src/app.js";
 import User from "../src/models/user.model.js";
@@ -27,50 +21,7 @@ test("registration persists safely and enforces unique email in isolated MongoDB
   process.env.JWT_SECRET = randomBytes(32).toString("hex");
   process.env.JWT_ISSUER = "recall-test-api";
   process.env.JWT_AUDIENCE = "recall-test-client";
-  const temporaryRoot = path.resolve(os.tmpdir());
-  const dataDirectory = await mkdtemp(path.join(temporaryRoot, "recall-registration-"));
-  let mongod;
-  t.after(async () => {
-    await mongoose.disconnect();
-    if (mongod && mongod.exitCode === null && mongod.signalCode === null) {
-      const stopped = once(mongod, "exit");
-      mongod.kill();
-      await stopped;
-    }
-    // Only remove the exact temporary directory allocated by this test.
-    const resolved = path.resolve(dataDirectory);
-    if (path.dirname(resolved) !== temporaryRoot || !path.basename(resolved).startsWith("recall-registration-")) {
-      throw new Error("Refusing cleanup outside the test temporary directory");
-    }
-    await rm(resolved, { recursive: true, force: true });
-  });
-
-  const probe = net.createServer();
-  probe.listen(0, "127.0.0.1");
-  await once(probe, "listening");
-  const port = probe.address().port;
-  await new Promise((resolve, reject) => probe.close((err) => err ? reject(err) : resolve()));
-  mongod = spawn(process.env.MONGOD_BINARY, [
-    "--dbpath", dataDirectory, "--port", String(port), "--bind_ip", "127.0.0.1",
-    "--setParameter", "diagnosticDataCollectionEnabled=false", "--quiet",
-  ], { windowsHide: true, stdio: "ignore" });
-  let startupError;
-  mongod.on("error", (err) => { startupError = err; });
-  const uri = `mongodb://127.0.0.1:${port}/recall_registration_test`;
-  let connected = false;
-  for (let attempt = 0; attempt < 40; attempt++) {
-    if (startupError || mongod.exitCode !== null) {
-      throw new Error("Isolated MongoDB process could not start");
-    }
-    try {
-      await mongoose.connect(uri, { serverSelectionTimeoutMS: 500 });
-      connected = true;
-      break;
-    } catch {
-      await delay(100);
-    }
-  }
-  assert.ok(connected, "Isolated MongoDB must start before testing");
+  const uri = await startTestMongoDB(t, "recall_registration_test");
   await User.init();
   const problems = mongoose.connection.db.collection("problems");
   const legacyId = new mongoose.Types.ObjectId();

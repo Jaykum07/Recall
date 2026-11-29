@@ -1,13 +1,7 @@
-﻿import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
-import net from "node:net";
-import os from "node:os";
-import path from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
+import assert from "node:assert/strict";
 import { test } from "node:test";
 import mongoose from "mongoose";
+import { startTestMongoDB } from "./helpers/mongodb.js";
 
 import User from "../src/models/user.model.js";
 import Topic from "../src/models/topic.model.js";
@@ -30,88 +24,7 @@ test(
     timeout: 60000,
   },
   async (t) => {
-    const temporaryRoot = path.resolve(os.tmpdir());
-    const dataDirectory = await mkdtemp(
-      path.join(temporaryRoot, "recall-topic-service-")
-    );
-
-    let mongod;
-
-    t.after(async () => {
-      await mongoose.disconnect();
-
-      if (mongod && mongod.exitCode === null && mongod.signalCode === null) {
-        const stopped = once(mongod, "exit");
-        mongod.kill();
-        await stopped;
-      }
-
-      const resolved = path.resolve(dataDirectory);
-
-      if (
-        path.dirname(resolved) !== temporaryRoot ||
-        !path.basename(resolved).startsWith("recall-topic-service-")
-      ) {
-        throw new Error(
-          "Refusing cleanup outside the test temporary directory"
-        );
-      }
-
-      await rm(resolved, { recursive: true, force: true });
-    });
-
-    const portProbe = net.createServer();
-    portProbe.listen(0, "127.0.0.1");
-    await once(portProbe, "listening");
-
-    const port = portProbe.address().port;
-
-    await new Promise((resolve, reject) =>
-      portProbe.close((error) => (error ? reject(error) : resolve()))
-    );
-
-    mongod = spawn(
-      process.env.MONGOD_BINARY,
-      [
-        "--dbpath",
-        dataDirectory,
-        "--port",
-        String(port),
-        "--bind_ip",
-        "127.0.0.1",
-        "--setParameter",
-        "diagnosticDataCollectionEnabled=false",
-        "--quiet",
-      ],
-      { windowsHide: true, stdio: "ignore" }
-    );
-
-    let startupError;
-
-    mongod.on("error", (error) => {
-      startupError = error;
-    });
-
-    let connected = false;
-
-    for (let attempt = 0; attempt < 40; attempt++) {
-      if (startupError || mongod.exitCode !== null) {
-        throw new Error("Isolated MongoDB process could not start");
-      }
-
-      try {
-        await mongoose.connect(
-          `mongodb://127.0.0.1:${port}/recall_topic_service_test`,
-          { serverSelectionTimeoutMS: 500 }
-        );
-        connected = true;
-        break;
-      } catch {
-        await delay(100);
-      }
-    }
-
-    assert.ok(connected, "Isolated MongoDB must start before testing");
+    await startTestMongoDB(t, "recall_topic_service_test");
 
     await Promise.all([User.init(), Topic.init(), Problem.init()]);
 

@@ -222,8 +222,8 @@ From the project root:
 npm test --prefix server
 ```
 
-Database integration tests are skipped unless `MONGOD_BINARY` is set.
-To include them, point that variable to your local MongoDB executable. For example,
+MongoDB-dependent tests are skipped unless `MONGOD_BINARY` is set.
+To include them, point that variable to your local `mongod` executable. For example,
 in PowerShell (replace the path with yours):
 
 ```powershell
@@ -231,12 +231,19 @@ $env:MONGOD_BINARY = 'C:\Program Files\MongoDB\Server\8.2\bin\mongod.exe'
 npm test --prefix server
 ```
 
-Set this variable in your terminal, not in `.env`. Each database test starts its
-own MongoDB process on a random local port with a temporary data folder. They never
-use the app's database URL. Each stops its process and removes its test folder
-afterward.
+Set this variable in your terminal, not in `.env`. The tests do not read or use
+the application's `MONGO_URI`. Each integration suite starts its own loopback-only
+MongoDB process on a random local port with a temporary data directory. The shared
+fixture initializes a single-member replica set and waits for primary readiness
+before connecting Mongoose. After each test, it stops the process and removes the
+temporary directory. The transaction integration test verifies multi-document
+transaction commit and rollback.
 
-The latest recorded full backend run passed 195 tests with 0 failures and 0 skips,
+MongoDB multi-document transactions require a replica set or sharded cluster.
+Production deployment needs an appropriate replica-set topology for availability
+and transaction support.
+
+The latest recorded full backend run passed 196 tests with 0 failures and 0 skips,
 with isolated MongoDB enabled. Earlier checkpoint runs below are retained as historical
 verification milestones.
 

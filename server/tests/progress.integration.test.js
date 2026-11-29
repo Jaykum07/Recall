@@ -1,14 +1,8 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { spawn } from "node:child_process";
-import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
-import net from "node:net";
-import os from "node:os";
-import path from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
 import mongoose from "mongoose";
+import { startTestMongoDB } from "./helpers/mongodb.js";
 import request from "supertest";
 import app from "../src/app.js";
 import Problem from "../src/models/problem.model.js";
@@ -29,72 +23,7 @@ test(
     process.env.JWT_SECRET = randomBytes(32).toString("hex");
     process.env.JWT_ISSUER = "recall-progress-test";
     process.env.JWT_AUDIENCE = "recall-test-client";
-    const temporaryRoot = path.resolve(os.tmpdir());
-    const dataDirectory = await mkdtemp(
-      path.join(temporaryRoot, "recall-progress-")
-    );
-    let mongod;
-    t.after(async () => {
-      await mongoose.disconnect();
-      if (mongod && mongod.exitCode === null && mongod.signalCode === null) {
-        const stopped = once(mongod, "exit");
-        mongod.kill();
-        await stopped;
-      }
-      const resolved = path.resolve(dataDirectory);
-      if (
-        path.dirname(resolved) !== temporaryRoot ||
-        !path.basename(resolved).startsWith("recall-progress-")
-      ) {
-        throw new Error(
-          "Refusing cleanup outside the test temporary directory"
-        );
-      }
-      await rm(resolved, { recursive: true, force: true });
-    });
-
-    const portProbe = net.createServer();
-    portProbe.listen(0, "127.0.0.1");
-    await once(portProbe, "listening");
-    const port = portProbe.address().port;
-    await new Promise((resolve, reject) =>
-      portProbe.close((error) => (error ? reject(error) : resolve()))
-    );
-    mongod = spawn(
-      process.env.MONGOD_BINARY,
-      [
-        "--dbpath",
-        dataDirectory,
-        "--port",
-        String(port),
-        "--bind_ip",
-        "127.0.0.1",
-        "--setParameter",
-        "diagnosticDataCollectionEnabled=false",
-        "--quiet",
-      ],
-      { windowsHide: true, stdio: "ignore" }
-    );
-    let startupError;
-    mongod.on("error", (error) => {
-      startupError = error;
-    });
-    let connected = false;
-    for (let attempt = 0; attempt < 40; attempt++) {
-      if (startupError || mongod.exitCode !== null)
-        throw new Error("Isolated MongoDB process could not start");
-      try {
-        await mongoose.connect(
-          `mongodb://127.0.0.1:${port}/recall_revision_test`,
-          { serverSelectionTimeoutMS: 500 }
-        );
-        connected = true;
-        break;
-      } catch {
-        await delay(100);
-      }
-    }
-    assert.ok(connected, "Isolated MongoDB must start before testing");
+    await startTestMongoDB(t, "recall_revision_test");
     await Promise.all([Problem.init(), Revision.init()]);
 
     // Freeze only Date, leaving MongoDB/network timers real. This instant is already
