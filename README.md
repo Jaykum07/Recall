@@ -23,13 +23,15 @@ goal is to make it easier to revisit problems, remember mistakes, and plan revis
 | Learning fields and mistakes             | PATCH persists confidence, whatILearned, whatIStruggledWith, and mistake                                          |
 | Revision tracking                        | Scheduling, history, complete/skip/reschedule, and due/overdue APIs implemented                                   |
 | Progress summary                         | Authenticated Problem, due, overdue, and completed-revision counts implemented                                    |
-| Frontend                                 | Basic React page only; authentication UI and full product flows are pending                                       |
+| Frontend                                 | Responsive application shell with Dashboard, Problems, Topics, Revisions, and Progress placeholders               |
 | Goals, streaks, and further analytics    | Open V1 scope decisions; not implemented                                                                          |
 
-Registration and login work through the API. There is no authentication UI yet.
-Frontend development is paused. See the [backend README](server/README.md) for
-backend setup and testing, and the [API reference](docs/api.md) for request and
-response contracts.
+Frontend routes are defined in `client/src/app`, with shared shell components in
+`client/src/components/layout`.
+Feature modules will be organized under `client/src/features` as they are implemented.
+Authentication and learning workflows are pending in the frontend. See the
+[backend README](server/README.md) for backend setup and testing, and the
+[API reference](docs/api.md) for request and response contracts.
 
 Problem and Topic APIs require authentication. New Problems and Topics take
 `userId` exclusively from the authenticated identity; client-supplied ownership
