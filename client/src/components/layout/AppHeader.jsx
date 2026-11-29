@@ -1,9 +1,13 @@
 import { useEffect, useRef } from 'react'
 import { ChevronRight, Menu, X } from 'lucide-react'
 import { Brand, SidebarNavigation } from './SidebarNavigation'
+import { useNavigate } from 'react-router-dom'
+import { useAuth } from '../../auth/auth-context'
 
 export function AppHeader({ currentLabel, currentPath, pathname }) {
   const navigation = useRef(null)
+  const navigate = useNavigate()
+  const { signOut } = useAuth()
 
   useEffect(() => {
     navigation.current.close()
@@ -32,16 +36,28 @@ export function AppHeader({ currentLabel, currentPath, pathname }) {
           <ChevronRight size={15} className="text-muted" aria-hidden="true" />
           <span className="font-semibold">{currentLabel}</span>
         </div>
-        <button
-          type="button"
-          className="icon-button md:hidden"
-          aria-label="Open navigation"
-          aria-haspopup="dialog"
-          aria-controls="mobile-navigation"
-          onClick={() => navigation.current.showModal()}
-        >
-          <Menu size={22} aria-hidden="true" />
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              signOut()
+              navigate('/login', { replace: true })
+            }}
+            className="min-h-11 rounded-xl px-3 text-sm font-semibold text-accent hover:bg-accent-soft"
+          >
+            Log out
+          </button>
+          <button
+            type="button"
+            className="icon-button md:hidden"
+            aria-label="Open navigation"
+            aria-haspopup="dialog"
+            aria-controls="mobile-navigation"
+            onClick={() => navigation.current.showModal()}
+          >
+            <Menu size={22} aria-hidden="true" />
+          </button>
+        </div>
       </div>
 
       <dialog

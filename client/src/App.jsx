@@ -2,18 +2,27 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { AppLayout } from './components/layout/AppLayout'
 import { ModulePage, NotFoundPage } from './app/ModulePage'
 import { modules } from './app/modules'
+import { LoginPage } from './auth/LoginPage'
+import { ProtectedRoute } from './auth/ProtectedRoute'
 
 export default function App() {
   return (
     <BrowserRouter>
       <Routes>
-        <Route element={<AppLayout />}>
-          <Route index element={<Navigate to="/dashboard" replace />} />
-          {modules.map((module) => (
-            <Route key={module.path} path={module.path} element={<ModulePage module={module} />} />
-          ))}
-          <Route path="*" element={<NotFoundPage />} />
+        <Route path="/login" element={<LoginPage />} />
+        <Route path="/" element={<Navigate to="/dashboard" replace />} />
+        <Route element={<ProtectedRoute />}>
+          <Route element={<AppLayout />}>
+            {modules.map((module) => (
+              <Route key={module.path} path={module.path} element={<ModulePage module={module} />} />
+            ))}
+          </Route>
         </Route>
+        <Route path="*" element={
+          <main aria-labelledby="page-title" className="mx-auto w-full max-w-5xl px-5 py-8 sm:px-8 sm:py-11 lg:px-12 lg:py-14">
+            <NotFoundPage />
+          </main>
+        } />
       </Routes>
     </BrowserRouter>
   )

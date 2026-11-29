@@ -1,4 +1,5 @@
 import { ArrowLeft } from 'lucide-react'
+import { useEffect } from 'react'
 import { Link } from 'react-router-dom'
 
 export function ModulePage({ module }) {
@@ -21,6 +22,10 @@ export function ModulePage({ module }) {
 }
 
 export function NotFoundPage() {
+  useEffect(() => {
+    document.title = 'Page not found | Recall'
+  }, [])
+
   return (
     <>
       <h1 id="page-title" className="page-title">Page not found</h1>
