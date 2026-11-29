@@ -4,6 +4,7 @@ import { test } from "node:test";
 import express from "express";
 import mongoose from "mongoose";
 import request from "supertest";
+import emailjs from "@emailjs/nodejs";
 import app from "../src/app.js";
 import { sendVerificationController } from "../src/controllers/auth.controller.js";
 import { errorMiddleware } from "../src/middleware/error.middleware.js";
@@ -12,6 +13,7 @@ import OtpChallenge from "../src/models/otp-challenge.model.js";
 import User from "../src/models/user.model.js";
 import { hashOtp } from "../src/services/otp-crypto.js";
 import { sendRegistrationVerification } from "../src/services/otp-send.service.js";
+import { sendRegistrationOtpEmail } from "../src/services/registration-email.service.js";
 import { validateVerificationSend } from "../src/validators/auth.validator.js";
 import { startTestMongoDB } from "./helpers/mongodb.js";
 
@@ -20,6 +22,7 @@ test("OTP send endpoint creates and replaces challenges safely", {
   timeout: 60000,
 }, async (t) => {
   const values = {
+    EMAIL_PROVIDER: "resend",
     OTP_HMAC_SECRET: randomBytes(32).toString("hex"),
     EMAIL_RATE_LIMIT_HMAC_SECRET: randomBytes(32).toString("hex"),
     EMAIL_PROVIDER_API_KEY: "re_test_private_key",
@@ -59,6 +62,33 @@ test("OTP send endpoint creates and replaces challenges safely", {
     instance.use(errorMiddleware);
     return instance;
   };
+
+  await t.test("EmailJS delivery uses the existing challenge flow", async (subtest) => {
+    await reset();
+    for (const [key, value] of Object.entries({ EMAIL_PROVIDER: "emailjs", EMAILJS_SERVICE_ID: "service_test",
+      EMAILJS_TEMPLATE_ID: "template_test", EMAILJS_PUBLIC_KEY: "public_test", EMAILJS_PRIVATE_KEY: "private_test" })) {
+      const previous = process.env[key];
+      subtest.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });
+      process.env[key] = value;
+    }
+    let parameters;
+    await sendRegistrationVerification("emailjs@example.com", { sendEmail: (input) =>
+      sendRegistrationOtpEmail(input, { emailJsSend: async (service, template, params) => {
+        parameters = params;
+        return { status: 200 };
+      } }) });
+    const stored = await challenges.findOne({ email: "emailjs@example.com" });
+    assert.match(parameters.otp_code, /^\d{6}$/);
+    assert.equal(parameters.to_email, "emailjs@example.com");
+    assert.equal(stored.otpDigest, hashOtp({ otp: parameters.otp_code, email: stored.email,
+      challengeId: stored.challengeId, secret: Buffer.from(values.OTP_HMAC_SECRET, "hex") }));
+    assert.ok(!Object.values(stored).includes(parameters.otp_code));
+    subtest.mock.method(emailjs, "send", async () => { throw new Error("private provider response"); });
+    const response = await send(app, "emailjs-failure@example.com").expect(202);
+    assert.deepEqual(response.body, accepted);
+    const failed = await challenges.findOne({ email: "emailjs-failure@example.com" });
+    assert.equal(failed.status, "active");
+  });
 
   await t.test("creates a normalized challenge without exposing or persisting the OTP", async (subtest) => {
     await reset();

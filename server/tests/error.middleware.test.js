@@ -106,6 +106,62 @@ test("errors after headers are sent are delegated unchanged", () => {
   assert.equal(delegated, error);
 });
 
+test("unexpected errors log only safe diagnostic metadata", (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  const secret = "private-email-password-otp-proof-token-api-key";
+  const error = Object.assign(new Error(secret), { code: 42 });
+  error.stack = `Error: ${secret}\n    at send (C:\\Recall\\server\\src\\services\\otp-send.service.js:14:5)\n    at ${secret} (C:\\private\\${secret}.js:1:2)`;
+  const result = {};
+  const req = {
+    method: "POST",
+    originalUrl: `/api/auth/verification/send?token=${secret}`,
+    body: { email: secret, password: secret, code: secret, registrationProof: secret },
+    headers: { authorization: secret },
+    ip: secret,
+  };
+  const res = {
+    headersSent: false,
+    status(status) { result.status = status; return this; },
+    json(body) { result.body = body; return this; },
+  };
+
+  errorMiddleware(error, req, res, () => assert.fail("Unexpected delegation"));
+
+  assert.deepEqual(result, { status: 500, body: failure("Internal Server Error") });
+  assert.equal(log.mock.callCount(), 1);
+  assert.deepEqual(log.mock.calls[0].arguments, [{
+    method: "POST",
+    path: "/api/auth/verification/send",
+    errorName: "Error",
+    code: 42,
+    locations: ["src/services/otp-send.service.js:14:5"],
+  }]);
+  assert.ok(!JSON.stringify(log.mock.calls[0].arguments).includes(secret));
+});
+
+test("diagnostics redact unrecognized paths, names, codes and excess frames", (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  const error = new Error("private details");
+  error.name = "private-email@example.com";
+  error.code = "private-token";
+  error.stack = `Error: private details\n${Array(7).fill("    at handler (/app/server/src/config/email.js:13:4)").join("\n")}`;
+  const res = { headersSent: false, status() { return this; }, json() {} };
+
+  errorMiddleware(error, { method: "POST", originalUrl: "/api/users/private@example.com" }, res, () => {});
+
+  assert.deepEqual(log.mock.calls[0].arguments[0], {
+    method: "POST", path: "[redacted]", errorName: "Error", code: null,
+    locations: Array(5).fill("src/config/email.js:13:4"),
+  });
+});
+
+test("public and validation errors do not produce server-error diagnostics", (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  respond({ statusCode: 400, message: "Validation failed", errors: [{ field: "email", message: "Invalid email address" }] });
+  respond({ statusCode: 401, message: "Invalid email or password" });
+  assert.equal(log.mock.callCount(), 0);
+});
+
 test("unknown API routes and methods return JSON without changing non-API fallback behavior", async () => {
   for (const [method, path] of [["get", "/api/unknown"], ["post", "/api/test"], ["delete", "/api/health"]]) {
     const response = await request(app)[method](path);

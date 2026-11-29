@@ -52,11 +52,16 @@ after the cooldown replaces the previous challenge and clears its proof. The
 response is also used for email-specific rate-limit suppression and delivery failures. IP rate limits
 return 429; invalid requests return 400; configuration or database failures
 return a generic 500. Provider timeouts and uncertain delivery outcomes retain
-the challenge, while a definite provider rejection invalidates that generation.
-HTTP 408, 409, 429, and 5xx provider responses are treated as uncertain.
+the challenge, while a definite Resend rejection invalidates that generation.
+Resend HTTP 408, 409, 429, and 5xx responses are treated as uncertain. EmailJS
+failures are treated as uncertain and retain the challenge.
 
-Sending uses Resend and requires a verified sender domain, `EMAIL_PROVIDER_API_KEY`,
-`EMAIL_FROM`, `OTP_HMAC_SECRET`, and `EMAIL_RATE_LIMIT_HMAC_SECRET`. See the
+Sending uses `EMAIL_PROVIDER=emailjs` for local development or `resend` for
+production. Resend requires a verified sender domain, `EMAIL_PROVIDER_API_KEY`,
+and `EMAIL_FROM`. EmailJS requires its service ID, template ID, public key, and
+private key. Disable history in the EmailJS template settings to avoid retaining
+OTP template variables. Both providers require `OTP_HMAC_SECRET` and
+`EMAIL_RATE_LIMIT_HMAC_SECRET`. See the
 [server README](../server/README.md#otp-foundation-configuration) for setup and
 shared rate limits. Verify the received code to obtain a registration proof.
 

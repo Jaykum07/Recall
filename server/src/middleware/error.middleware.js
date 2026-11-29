@@ -56,6 +56,44 @@ const fallbackMessages = {
   429: "Too many requests",
 };
 
+const diagnosticPaths = new Set([
+  "/api/auth/verification/send", "/api/auth/verification/verify",
+  "/api/auth/register", "/api/auth/login",
+]);
+const diagnosticNames = new Set([
+  "Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError",
+  "MongoServerError", "MongoNetworkError", "MongoServerSelectionError", "MongooseError",
+]);
+const diagnosticSources = new Set([
+  "app.js", "routes/auth.routes.js", "controllers/auth.controller.js",
+  "middleware/otp-rate-limit.middleware.js", "middleware/mongo-rate-limit.store.js",
+  "middleware/auth-rate-limit.middleware.js", "middleware/error.middleware.js",
+  "validators/auth.validator.js", "config/otp.js", "config/email.js",
+  "services/otp-send.service.js", "services/registration-email.service.js",
+  "services/otp-crypto.js", "models/otp-challenge.model.js",
+]);
+
+function logServerError(err, req) {
+  const path = typeof req.originalUrl === "string" ? req.originalUrl.split("?", 1)[0] : "";
+  const frames = typeof err.stack === "string" ? err.stack.split("\n").slice(1) : [];
+  const locations = [];
+  for (const frame of frames) {
+    const match = frame.match(/(?:^|[\\/])src[\\/]([a-z0-9.\\/_-]+\.js):(\d+):(\d+)(?:\)?\s*)$/i);
+    if (!match) continue;
+    const source = match[1].replaceAll("\\", "/");
+    if (diagnosticSources.has(source)) locations.push(`src/${source}:${match[2]}:${match[3]}`);
+    if (locations.length === 5) break;
+  }
+  const methods = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
+  console.error({
+    method: methods.includes(req.method) ? req.method : "UNKNOWN",
+    path: diagnosticPaths.has(path) ? path : "[redacted]",
+    errorName: diagnosticNames.has(err.name) ? err.name : "Error",
+    code: Number.isSafeInteger(err.code) ? err.code : null,
+    locations,
+  });
+}
+
 export const errorMiddleware = (err, req, res, next) => {
   if (res.headersSent) return next(err);
 
@@ -100,5 +138,6 @@ export const errorMiddleware = (err, req, res, next) => {
     if (errors.length === 0) errors = null;
   }
 
+  if (statusCode >= 500) logServerError(err, req);
   return res.status(statusCode).json({ success: false, message, errors });
 };

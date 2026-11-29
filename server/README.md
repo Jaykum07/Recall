@@ -95,15 +95,30 @@ checks cannot prove randomness, so generate each value independently as above.
 The configuration helper validates these settings when called. Startup and login
 do not require them. The email send and verification steps require them.
 
-The registration OTP email adapter sends through Resend using `EMAIL_PROVIDER_API_KEY`
+The registration OTP email adapter selects `EMAIL_PROVIDER=emailjs` or `resend`.
+An unset selector defaults to Resend for existing deployments. Only the selected
+provider's settings are validated. For local EmailJS use, set `EMAILJS_SERVICE_ID`,
+`EMAILJS_TEMPLATE_ID`, `EMAILJS_PUBLIC_KEY`, and `EMAILJS_PRIVATE_KEY` in
+`server/.env`. Configure the template recipient as `{{to_email}}` and include
+`{{otp_code}}` and `{{expires_in_minutes}}` in its content. Explain that the code
+expires after 10 minutes, that the newest code should be used, and that it must
+not be shared. Disable email history in the EmailJS template settings before
+using it, because history can retain template variables including the OTP. The
+application cannot verify that dashboard setting. Enable private-key authorization
+in the EmailJS account security settings. Keep all keys on the server.
+
+For production, select `EMAIL_PROVIDER=resend` and set `EMAIL_PROVIDER_API_KEY`
 and `EMAIL_FROM`. Set `EMAIL_FROM` to an address at a sender domain you own and
 have verified in Resend, for example `Recall <verify@example.com>`. Add the key
 and sender to `server/.env` without committing them. Provider configuration is
 validated when the adapter is called, so the existing application can start
-without it. The adapter uses an eight-second timeout and a challenge-specific
+without it. Both adapters wait at most eight seconds and do not automatically
+retry. The EmailJS SDK does not expose request cancellation, so an in-flight
+request can complete after the timeout and its delivery outcome is uncertain.
+EmailJS failures retain the challenge. Resend uses a challenge-specific
 idempotency key. Resend retains idempotency keys for 24 hours. A later retry for
 the same challenge must use the same recipient, code, and sender. The adapter
-does not automatically retry. Resend acceptance does not guarantee delivery to
+does not automatically retry. Provider acceptance does not guarantee delivery to
 the inbox. New users request a code, verify it, and submit the resulting proof
 with name, email, and password to register.
 

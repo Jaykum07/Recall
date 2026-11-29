@@ -9,6 +9,7 @@ const success = () => ({ ok: true, json: async () => ({ id: messageId }) });
 
 beforeEach((t) => {
   for (const [key, value] of Object.entries({
+    EMAIL_PROVIDER: "resend",
     EMAIL_PROVIDER_API_KEY: apiKey,
     EMAIL_FROM: "Recall <verify@example.com>",
   })) {
@@ -19,6 +20,63 @@ beforeEach((t) => {
     });
     process.env[key] = value;
   }
+});
+
+test("EmailJS sends the template parameters with server-side credentials", async () => {
+  process.env.EMAIL_PROVIDER = "emailjs";
+  const settings = {
+    EMAILJS_SERVICE_ID: "service_test", EMAILJS_TEMPLATE_ID: "template_test",
+    EMAILJS_PUBLIC_KEY: "public_test", EMAILJS_PRIVATE_KEY: "private_test",
+  };
+  const previous = Object.fromEntries(Object.keys(settings).map((key) => [key, process.env[key]]));
+  try {
+    Object.assign(process.env, settings);
+    delete process.env.EMAIL_PROVIDER_API_KEY;
+    delete process.env.EMAIL_FROM;
+    let args;
+    const result = await sendRegistrationOtpEmail(input, { emailJsSend: async (...values) => {
+      args = values;
+      return { status: 200, text: "OK" };
+    } });
+    assert.deepEqual(result, { provider: "emailjs" });
+    assert.deepEqual(args, ["service_test", "template_test",
+      { to_email: input.email, otp_code: input.otp, expires_in_minutes: 10 },
+      { publicKey: "public_test", privateKey: "private_test" }]);
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+test("EmailJS configuration, failures and timeouts are sanitized", async (t) => {
+  process.env.EMAIL_PROVIDER = "emailjs";
+  for (const key of ["EMAILJS_SERVICE_ID", "EMAILJS_TEMPLATE_ID", "EMAILJS_PUBLIC_KEY", "EMAILJS_PRIVATE_KEY"]) {
+    const previous = process.env[key];
+    t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });
+    process.env[key] = "valid_test";
+  }
+  for (const key of ["EMAILJS_SERVICE_ID", "EMAILJS_TEMPLATE_ID", "EMAILJS_PUBLIC_KEY", "EMAILJS_PRIVATE_KEY"]) {
+    delete process.env[key];
+    await assert.rejects(sendRegistrationOtpEmail(input), { code: "EMAIL_CONFIG_ERROR", message: "Invalid email provider configuration" });
+    process.env[key] = "valid_test";
+  }
+  process.env.EMAILJS_PRIVATE_KEY = "invalid\nsecret";
+  await assert.rejects(sendRegistrationOtpEmail(input), { code: "EMAIL_CONFIG_ERROR" });
+  process.env.EMAILJS_PRIVATE_KEY = "valid_test";
+  let calls = 0;
+  await assert.rejects(sendRegistrationOtpEmail(input, { emailJsSend: async () => {
+    calls++;
+    throw new Error(`${input.otp} ${input.email} valid_test`);
+  } }), { code: "EMAIL_NETWORK_ERROR", message: "Email provider request failed" });
+  assert.equal(calls, 1);
+  await assert.rejects(sendRegistrationOtpEmail(input, { emailJsSend: async () => ({ status: 500, text: input.otp }) }),
+    { code: "EMAIL_RESPONSE_ERROR", message: "Invalid email provider response" });
+  await assert.rejects(sendRegistrationOtpEmail(input, { timeoutMs: 10, emailJsSend: () => new Promise(() => {}) }),
+    { code: "EMAIL_TIMEOUT", message: "Email provider request timed out" });
+  process.env.EMAIL_PROVIDER = "unsupported";
+  await assert.rejects(sendRegistrationOtpEmail(input), { code: "EMAIL_CONFIG_ERROR" });
 });
 
 test("sends the expected Resend request and returns only its message ID", async () => {
