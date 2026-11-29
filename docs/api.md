@@ -7,13 +7,34 @@ Problem ownership, Topic management, and Problem-topic association are implement
 All Problem and Topic routes require a Bearer access token. Health, registration, and login
 remain public.
 
+## Email-verified registration workflow
+
+Use the same email address throughout these steps. The server normalizes it by
+trimming whitespace and converting it to lowercase.
+
+1. [Request a verification code](#request-a-registration-verification-code) by
+   sending the email address. A 202 response does not guarantee delivery.
+2. [Verify the code](#verify-a-registration-code) and retain the returned
+   `registrationProof` for the registration request.
+3. [Register the user](#register-a-user) with the email, name, password, and
+   required proof before it expires. Registration does not log the user in.
+4. [Log in](#log-in) separately to receive an access token. Email verification
+   is not repeated during login.
+
 ## Request a registration verification code
 
 **POST `/api/auth/verification/send`**
 
-Send a JSON body such as `{ "email": "user@example.com" }`. Email is trimmed,
-lowercased, and validated using the registration email rules. Extra fields are
-rejected. An accepted request returns **202 Accepted**:
+Send `Content-Type: application/json` with:
+
+```json
+{
+  "email": "user@example.com"
+}
+```
+
+Email is trimmed, lowercased, and validated using the registration email rules.
+Extra fields are rejected. An accepted request returns **202 Accepted**:
 
 ```json
 {
@@ -23,11 +44,12 @@ rejected. An accepted request returns **202 Accepted**:
 }
 ```
 
+This generic response does not guarantee that an email was sent or delivered.
 The endpoint follows the same send path for existing and new email addresses.
 A challenge expires after 10 minutes. A send within the 60-second per-email
-cooldown receives the same response without another email. A later send replaces
-the previous challenge and clears its proof. The response is also used for
-email-specific rate-limit suppression and delivery failures. IP rate limits
+cooldown receives the same response without another email. A new challenge issued
+after the cooldown replaces the previous challenge and clears its proof. The
+response is also used for email-specific rate-limit suppression and delivery failures. IP rate limits
 return 429; invalid requests return 400; configuration or database failures
 return a generic 500. Provider timeouts and uncertain delivery outcomes retain
 the challenge, while a definite provider rejection invalidates that generation.
@@ -36,27 +58,41 @@ HTTP 408, 409, 429, and 5xx provider responses are treated as uncertain.
 Sending uses Resend and requires a verified sender domain, `EMAIL_PROVIDER_API_KEY`,
 `EMAIL_FROM`, `OTP_HMAC_SECRET`, and `EMAIL_RATE_LIMIT_HMAC_SECRET`. See the
 [server README](../server/README.md#otp-foundation-configuration) for setup and
-shared rate limits. Submit the resulting proof with the registration request.
+shared rate limits. Verify the received code to obtain a registration proof.
 
 ## Verify a registration code
 
 **POST `/api/auth/verification/verify`**
 
-Send `{ "email": "user@example.com", "code": "004812" }`. The email uses
-the registration normalization rules. The code must be a six-digit string, and
-extra fields are rejected. A correct, unexpired code returns **200 OK**:
+Send `Content-Type: application/json` with:
+
+```json
+{
+  "email": "user@example.com",
+  "code": "004812"
+}
+```
+
+The email uses the registration normalization rules. The code must be a
+six-digit string, preserving leading zeroes. Extra fields are rejected. A
+correct, unexpired code returns **200 OK**:
 
 ```json
 {
   "success": true,
   "message": "Email verified",
-  "data": { "registrationProof": "<proof>", "expiresIn": 600 }
+  "data": {
+    "registrationProof": "<registration-proof>",
+    "expiresIn": 600
+  }
 }
 ```
 
-The proof expires after 10 minutes, and the server stores only its hash. A
-challenge can be verified once. Five incorrect attempts exhaust it. Missing,
-incorrect, expired, exhausted, superseded, and already verified challenges use
+The response has `Cache-Control: no-store`. The proof expires 10 minutes after
+verification and is single-use. The server stores an HMAC digest of the OTP and
+a hash of the proof, never either value as plaintext. A challenge can be verified
+once. Five incorrect attempts exhaust it. Missing, incorrect, expired,
+exhausted, superseded, and already verified challenges use
 the same **400** response:
 
 ```json
@@ -69,9 +105,50 @@ the same **400** response:
 
 Email-specific verification suppression uses that response. IP limits return
 429. Invalid request shapes return 400 with validation details, and unexpected
-configuration or database failures return a generic 500. Resending a code
-replaces the challenge and invalidates an earlier proof. Registration consumes
+configuration or database failures return a generic 500. Issuing a new challenge
+replaces the earlier challenge and invalidates its proof. Registration consumes
 the proof once within a MongoDB transaction.
+
+## Authentication rate limits
+
+OTP limits use separate fixed windows for each operation and identity:
+
+| Operation | Identity | Per hour | Per day |
+| --------- | -------- | -------- | ------- |
+| Send      | Email    | 5        | 10      |
+| Send      | IP       | 10       | 30      |
+| Verify    | Email    | 10       | 20      |
+| Verify    | IP       | 30       | 100     |
+
+Exceeding an IP limit returns **429 Too Many Requests** with a `Retry-After`
+header and:
+
+```json
+{
+  "success": false,
+  "message": "Too many requests",
+  "errors": null
+}
+```
+
+Email-specific send suppression returns the generic 202 response. Email-specific
+verification suppression returns the generic invalid-code 400 response. Login
+and registration each have a separate limit of 20 requests per IP per 15 minutes.
+Their 429 responses use `success: false`, `errors: null`, and these respective messages:
+
+- `Too many login attempts. Please try again later.`
+- `Too many registration attempts. Please try again later.`
+
+Counters are stored in MongoDB and shared by backend instances using the same
+database. Store and configuration failures fail closed with a generic 500.
+
+When a request reaches validation, malformed or missing fields and unexpected
+fields return **400 Validation failed** with an `errors` array containing
+`{ "field", "message" }` objects, as shown in
+the [error format](#error-format-and-testing). For registration, a missing or
+malformed `registrationProof` is a validation error. A well-formed but unusable
+proof receives the generic registration failure described below. Rate limiting
+runs before the endpoint validators.
 
 ## Browser access and CORS
 
@@ -163,7 +240,9 @@ Required body:
 - Name: trimmed, 2 to 80 characters.
 - Email: trimmed, lowercased, valid format, at most 254 characters.
 - Password: at least 12 characters and at most 72 UTF-8 bytes. It is not trimmed.
-- Registration proof: the 43-character URL-safe proof returned by verification.
+- Registration proof: required, 43 characters using `A-Z`, `a-z`, `0-9`, `_`,
+  or `-`, and returned by the successful verification response for the same
+  normalized email.
 - Extra fields are rejected. The password above is an example, not a credential.
 
 Response: **201 Created**
@@ -182,7 +261,9 @@ Response: **201 Created**
 }
 ```
 
-No password, password hash, or access token is returned. Passwords are stored as
+Registration does not automatically log the user in. Call the login endpoint
+separately to receive an access token. No password, password hash, or access token
+is returned by registration. Passwords are stored as
 bcrypt hashes with work factor 12. Users have a unique email and timestamps.
 The stored hash is excluded from normal queries and document serialization.
 Request a code, verify it, then send the returned proof before it expires. The
