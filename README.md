@@ -112,6 +112,10 @@ The frontend normally runs at `http://localhost:5173`. The API uses
 `http://localhost:5000` with the settings above. The server connects to MongoDB
 before it starts listening.
 
+The frontend API base URL defaults to `http://localhost:5000/api`. To use a
+different backend, copy `client/.env.example` to `client/.env` and set
+`VITE_API_BASE_URL` to its HTTP or HTTPS API base URL. Restart Vite after changing it.
+
 ## Backend development status
 
 The backend currently supports registration, login, JWT authentication, owner-scoped
