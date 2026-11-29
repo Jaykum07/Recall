@@ -5,6 +5,7 @@ import topicRouter from "./routes/topic.routes.js";
 import revisionRouter from "./routes/revision.routes.js";
 import progressRouter from "./routes/progress.routes.js";
 import { errorMiddleware } from "./middleware/error.middleware.js";
+import { createApiCors } from "./middleware/cors.middleware.js";
 import authRouter from "./routes/auth.routes.js";
 
 const app = express();
@@ -15,6 +16,7 @@ const logger = (req, res, next) => {
   next();
 };
 
+app.use("/api", createApiCors(process.env.CORS_ALLOWED_ORIGINS));
 app.use(express.json());
 
 app.use(logger);

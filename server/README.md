@@ -9,6 +9,7 @@ Problem and Topic APIs require Bearer authentication and enforce per-user owners
 ## Technologies used
 
 - Node.js and Express.js
+- cors for browser API access
 - MongoDB and Mongoose
 - Zod, bcrypt, and express-rate-limit
 - jsonwebtoken for signed access tokens
@@ -21,7 +22,7 @@ server/
   src/
     config/        Database connection and JWT configuration
     controllers/   Request and response handling
-    middleware/    JWT authentication, error handling, and authentication request limits
+    middleware/    CORS, JWT authentication, error handling, and authentication request limits
     models/        User, Problem, Topic, and Revision schemas
     routes/        Auth, Problem, Topic, Revision, Progress, and health endpoints
     services/      Authentication, Problem, Topic, Revision, and Progress operations
@@ -47,6 +48,7 @@ MONGO_URI=mongodb://127.0.0.1:27017/recall_dev
 JWT_SECRET=<hex-encoded-secret-generated-locally>
 JWT_ISSUER=recall-api
 JWT_AUDIENCE=recall-client
+CORS_ALLOWED_ORIGINS=http://localhost:5173
 ```
 
 `PORT` is the API port. `MONGO_URI` is your development database URL. Never commit
@@ -72,6 +74,28 @@ Configuration is checked when issuing a token after valid credentials. Missing
 or invalid settings return a generic 500 without a token or configuration details.
 Registration and invalid-credential responses do not depend on JWT settings.
 Restart the server after changing `.env`.
+
+### Browser access
+
+Set `CORS_ALLOWED_ORIGINS` to a comma-separated list of approved frontend
+origins. Use the exact scheme, host, and port shown in the browser's origin.
+Entries must be HTTP(S) origins without paths, trailing slashes, or wildcards.
+Invalid entries prevent startup. An unset or empty list denies requests that
+include an `Origin` header.
+
+Run `npm run client` and `npm run server` from the project root. The Vite frontend
+typically opens at `http://localhost:5173` and can call `http://localhost:5000/api`
+with the settings above. Add the exact origin if Vite uses a different port or
+you open it via `127.0.0.1`. In production, set the variable to the deployed
+frontend's HTTPS origin, for example `https://recall.example.com`, and list only
+the origins needed in that environment.
+
+Approved browser requests can send `Authorization` and JSON `Content-Type`.
+The API answers approved preflights with 204 and enables credentialed CORS for
+approved origins, ahead of any future HttpOnly refresh-cookie support.
+Unapproved origins receive 403. Requests without `Origin`, such as typical
+Postman and server-to-server calls, proceed normally. Protected routes still
+require a valid Bearer token. See the [CORS API contract](../docs/api.md#browser-access-and-cors).
 
 ## Available endpoints
 
@@ -156,16 +180,17 @@ Unknown messages are not forwarded blindly; unexpected failures remain generic
 
 `app.js` has an `/api`-scoped JSON 404 fallback (`Route not found`); non-API routing
 is unchanged. Problem services use `Problem not found` for missing, foreign-owned,
-and ownerless records. Their ownership queries are unchanged; no 403 is introduced.
+and ownerless records.
 CREATE returns 400 `Invalid request body` for missing, unparsed, or array bodies.
 Its Zod validator checks HTTP(S) URLs, normalizes tags, and checks solved dates
 before the controller passes the parsed body to the service. The model also
 checks these fields for direct document writes.
 
-JSON parsing runs first. Malformed JSON returns sanitized 400 `Invalid JSON body`,
-oversized JSON retains 413, and unsupported charset/encoding retains 415. The
-parser limit remains 102,400 bytes. These errors can precede authentication;
-otherwise protected Problem routes authenticate before validation or route fallback.
+For API requests that pass CORS, JSON parsing runs before routing. Malformed JSON
+returns sanitized 400 `Invalid JSON body`, oversized JSON retains 413, and
+unsupported charset/encoding retains 415. The parser limit remains 102,400 bytes.
+These errors can precede authentication; otherwise protected Problem routes
+authenticate before validation or route fallback.
 See the [API error reference](../docs/api.md#error-format-and-testing) for examples.
 
 Task 2 verification on November 18, 2026 passed 9 focused error tests, 68 existing
@@ -211,7 +236,7 @@ own MongoDB process on a random local port with a temporary data folder. They ne
 use the app's database URL. Each stops its process and removes its test folder
 afterward.
 
-The latest recorded full backend run passed 189 tests with 0 failures and 0 skips,
+The latest recorded full backend run passed 195 tests with 0 failures and 0 skips,
 with isolated MongoDB enabled. Earlier checkpoint runs below are retained as historical
 verification milestones.
 

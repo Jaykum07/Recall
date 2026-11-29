@@ -7,6 +7,27 @@ Problem ownership, Topic management, and Problem-topic association are implement
 All Problem and Topic routes require a Bearer access token. Health, registration, and login
 remain public.
 
+## Browser access and CORS
+
+For local development, add `CORS_ALLOWED_ORIGINS=http://localhost:5173` to
+`server/.env` and restart the API. Open the Vite frontend at that origin and use
+`http://localhost:5000/api` as the API base URL when `PORT=5000`. The server
+accepts comma-separated exact origins, including scheme, host, and port. List
+the actual frontend origin if the host or port changes. In production, set the
+list to the deployed frontend's HTTPS origin, such as `https://recall.example.com`.
+
+- Approved origins receive their exact `Access-Control-Allow-Origin` value and
+  `Access-Control-Allow-Credentials: true` for future cookie-based requests.
+- Approved `OPTIONS` preflights receive 204 before authentication and rate
+  limiting. The advertised methods are `GET`, `HEAD`, `POST`, `PATCH`, and
+  `DELETE`, and the advertised request headers are `Authorization` and
+  `Content-Type` for JSON bodies. Individual endpoints enforce their own methods.
+- Unapproved origins receive 403 `Forbidden` with `errors: null` and no CORS
+  permission headers. An unset or empty allowlist rejects any request with an
+  `Origin` header.
+- Requests without `Origin` proceed through normal API handling. Every protected
+  request still requires a valid Bearer token, regardless of its origin.
+
 ## Progress summary
 
 **GET `/api/progress/summary`**
