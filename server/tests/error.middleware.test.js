@@ -64,11 +64,11 @@ test("status selection accepts valid statusCode/status and safely rejects invali
   }
   assert.deepEqual(respond({ status: 400, message: "Bad Request" }), { status: 400, body: failure("Bad Request") });
   assert.deepEqual(respond({ statusCode: 200, status: 401, message: "Authentication required" }), { status: 401, body: failure("Authentication required") });
-  assert.deepEqual(respond({ statusCode: 409, status: 400, message: "Email is already registered" }), { status: 409, body: failure("Email is already registered") });
+  assert.deepEqual(respond({ statusCode: 409, status: 400, message: "Email is already registered" }), { status: 409, body: failure("Conflict") });
 });
 
 test("general application errors preserve public messages and use null details", () => {
-  for (const [status, message] of [[401, "Invalid email or password"], [404, "Problem not found"], [409, "Email is already registered"]]) {
+  for (const [status, message] of [[400, "Registration could not be completed"], [401, "Invalid email or password"], [404, "Problem not found"]]) {
     assert.deepEqual(respond({ statusCode: status, message, errors: { value: "private" } }), { status, body: failure(message) });
   }
   assert.deepEqual(respond({ statusCode: 403, message: "private policy details" }), { status: 403, body: failure("Forbidden") });

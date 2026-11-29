@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { test } from "node:test";
 import mongoose from "mongoose";
 import { startTestMongoDB } from "./helpers/mongodb.js";
+import { createVerifiedChallenge } from "./helpers/verified-challenge.js";
 import request from "supertest";
 import app from "../src/app.js";
 import Problem from "../src/models/problem.model.js";
@@ -48,7 +49,7 @@ test(
         (
           await request(app)
             .post("/api/auth/register")
-            .send({ name, ...credentials })
+            .send({ name, ...credentials, registrationProof: await createVerifiedChallenge(credentials.email) })
         ).status,
         201
       );

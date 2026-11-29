@@ -22,6 +22,7 @@ const validationMessages = {
 const publicMessages = {
   400: [
     "Validation failed",
+    "Registration could not be completed",
     "Invalid request body",
     "Bad Request",
     "No data provided for update",
@@ -36,7 +37,6 @@ const publicMessages = {
     "Route not found",
   ],
   409: [
-    "Email is already registered",
     "Revision scheduling conflict",
     "Revision state conflict",
     "Topic already exists at this level",

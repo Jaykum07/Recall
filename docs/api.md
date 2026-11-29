@@ -7,6 +7,72 @@ Problem ownership, Topic management, and Problem-topic association are implement
 All Problem and Topic routes require a Bearer access token. Health, registration, and login
 remain public.
 
+## Request a registration verification code
+
+**POST `/api/auth/verification/send`**
+
+Send a JSON body such as `{ "email": "user@example.com" }`. Email is trimmed,
+lowercased, and validated using the registration email rules. Extra fields are
+rejected. An accepted request returns **202 Accepted**:
+
+```json
+{
+  "success": true,
+  "message": "If eligible, a verification code will be sent.",
+  "data": null
+}
+```
+
+The endpoint follows the same send path for existing and new email addresses.
+A challenge expires after 10 minutes. A send within the 60-second per-email
+cooldown receives the same response without another email. A later send replaces
+the previous challenge and clears its proof. The response is also used for
+email-specific rate-limit suppression and delivery failures. IP rate limits
+return 429; invalid requests return 400; configuration or database failures
+return a generic 500. Provider timeouts and uncertain delivery outcomes retain
+the challenge, while a definite provider rejection invalidates that generation.
+HTTP 408, 409, 429, and 5xx provider responses are treated as uncertain.
+
+Sending uses Resend and requires a verified sender domain, `EMAIL_PROVIDER_API_KEY`,
+`EMAIL_FROM`, `OTP_HMAC_SECRET`, and `EMAIL_RATE_LIMIT_HMAC_SECRET`. See the
+[server README](../server/README.md#otp-foundation-configuration) for setup and
+shared rate limits. Submit the resulting proof with the registration request.
+
+## Verify a registration code
+
+**POST `/api/auth/verification/verify`**
+
+Send `{ "email": "user@example.com", "code": "004812" }`. The email uses
+the registration normalization rules. The code must be a six-digit string, and
+extra fields are rejected. A correct, unexpired code returns **200 OK**:
+
+```json
+{
+  "success": true,
+  "message": "Email verified",
+  "data": { "registrationProof": "<proof>", "expiresIn": 600 }
+}
+```
+
+The proof expires after 10 minutes, and the server stores only its hash. A
+challenge can be verified once. Five incorrect attempts exhaust it. Missing,
+incorrect, expired, exhausted, superseded, and already verified challenges use
+the same **400** response:
+
+```json
+{
+  "success": false,
+  "message": "Invalid or expired verification code",
+  "errors": null
+}
+```
+
+Email-specific verification suppression uses that response. IP limits return
+429. Invalid request shapes return 400 with validation details, and unexpected
+configuration or database failures return a generic 500. Resending a code
+replaces the challenge and invalidates an earlier proof. Registration consumes
+the proof once within a MongoDB transaction.
+
 ## Browser access and CORS
 
 For local development, add `CORS_ALLOWED_ORIGINS=http://localhost:5173` to
@@ -89,13 +155,15 @@ Required body:
 {
   "name": "Jay",
   "email": "jay@example.com",
-  "password": "example-only-long-password"
+  "password": "example-only-long-password",
+  "registrationProof": "<43-character-registration-proof>"
 }
 ```
 
 - Name: trimmed, 2 to 80 characters.
 - Email: trimmed, lowercased, valid format, at most 254 characters.
 - Password: at least 12 characters and at most 72 UTF-8 bytes. It is not trimmed.
+- Registration proof: the 43-character URL-safe proof returned by verification.
 - Extra fields are rejected. The password above is an example, not a credential.
 
 Response: **201 Created**
@@ -117,22 +185,28 @@ Response: **201 Created**
 No password, password hash, or access token is returned. Passwords are stored as
 bcrypt hashes with work factor 12. Users have a unique email and timestamps.
 The stored hash is excluded from normal queries and document serialization.
+Request a code, verify it, then send the returned proof before it expires. The
+proof is bound to the normalized email and can be consumed once. The server
+consumes it and creates the User with `emailVerifiedAt` in one MongoDB transaction.
+If User creation fails, consumption rolls back. A replica set is required for
+transactions, including in local development. Production needs an appropriate
+replica-set topology. Existing users can log in without re-verifying their email.
 
 Possible errors:
 
 | Status | Reason                                                       |
 | ------ | ------------------------------------------------------------ |
-| 400    | Missing or invalid fields, extra fields, or malformed JSON   |
-| 409    | Email is already registered, including simultaneous requests |
+| 400    | Invalid fields, malformed JSON, invalid proof, or duplicate email |
 | 429    | More than 20 registration attempts per IP in 15 minutes      |
 | 500    | Unexpected server error                                      |
 
-Example duplicate-email response:
+Invalid, expired, consumed, or mismatched proofs and duplicate emails return the
+same response:
 
 ```json
 {
   "success": false,
-  "message": "Email is already registered",
+  "message": "Registration could not be completed",
   "errors": null
 }
 ```
@@ -904,7 +978,7 @@ General example (404 for missing, other-user, or ownerless Problem records):
 | 400    | `Invalid JSON body` for parse failures; `Invalid request body` for the CREATE body guard; existing invalid-ID `Bad Request` remains                                       |
 | 401    | `Invalid email or password` for login; `Authentication required` for protected API credentials                                                                            |
 | 404    | `Problem not found`, `Revision not found`, `Topic not found`, or `Parent Topic not found` for inaccessible records; `Route not found` for unmatched API routes or methods |
-| 409    | `Email is already registered`, revision conflicts, `Topic already exists at this level`, `Topic has child Topics`, or `Topic is assigned to Problems`                     |
+| 409    | Revision conflicts, `Topic already exists at this level`, `Topic has child Topics`, or `Topic is assigned to Problems`                     |
 | 413    | `Request body too large` (existing JSON parser limit: 102,400 bytes)                                                                                                      |
 | 415    | `Unsupported request charset` or `Unsupported request encoding`                                                                                                           |
 | 429    | Existing endpoint-specific rate-limit message; `Retry-After` and rate-limit headers are preserved                                                                         |
@@ -933,7 +1007,7 @@ API-only JSON 404s, parser 400/413/415 responses, and preserved authentication,
 ownership, successful responses, and rate-limit headers.
 
 For Postman, use a development database. Check registration succeeds, repeated
-normalized emails return 409, invalid inputs return 400, and repeated attempts
+normalized emails and invalid proofs return the same generic 400, and repeated attempts
 reach 429 with a Retry-After header. Never put passwords in URLs or logs.
 Request logs omit query strings. Use HTTPS for deployment.
 
@@ -997,8 +1071,9 @@ and public health/register/login access.
 Use a disposable development database in `server/.env` and start the normal API
 from the repository root with `npm run server`. No temporary probe server is needed.
 
-1. In Postman, create an account with `POST http://localhost:5000/api/auth/register`
-   using the registration JSON above and a fresh development-only email. No token is needed.
+1. With a fresh development email you can access, call the send and verify
+   endpoints above. Submit the resulting proof with the registration JSON to
+   `POST http://localhost:5000/api/auth/register`. No access token is needed.
 2. Log in with `POST http://localhost:5000/api/auth/login`. Save
    `data.accessToken` in a local Postman variable named `accessToken` and save
    `data.user.id` as `userId`.

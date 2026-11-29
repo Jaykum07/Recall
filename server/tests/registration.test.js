@@ -1,31 +1,40 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import bcrypt from "bcrypt";
+import mongoose from "mongoose";
 import { MemoryStore } from "express-rate-limit";
 import request from "supertest";
 import app from "../src/app.js";
 import User from "../src/models/user.model.js";
+import OtpChallenge from "../src/models/otp-challenge.model.js";
 import { MongoRateLimitStore } from "../src/middleware/mongo-rate-limit.store.js";
 
 const validInput = {
   name: "  Jay  ",
   email: "  JAY@example.com  ",
   password: "example-only-long-password",
+  registrationProof: "a".repeat(43),
 };
 
 beforeEach((t) => {
   const store = new MemoryStore();
   store.init({ windowMs: 15 * 60 * 1000 });
   t.mock.method(MongoRateLimitStore.prototype, "increment", (key) => store.increment(key));
+  t.mock.method(OtpChallenge, "init", async () => OtpChallenge);
+  t.mock.method(OtpChallenge.collection, "findOneAndUpdate", async () => ({ updatedAt: new Date() }));
+  t.mock.method(mongoose, "startSession", async () => ({
+    withTransaction: async (callback) => callback(),
+    endSession: async () => {},
+  }));
   t.after(() => store.shutdown());
 });
 
 test("registration normalizes identity, hashes the unchanged password, and returns only safe fields", async (t) => {
   let stored;
   t.mock.method(User, "init", async () => User);
-  t.mock.method(User, "create", async (data) => {
+  t.mock.method(User, "create", async ([data]) => {
     stored = data;
-    return new User(data);
+    return [new User(data)];
   });
   const input = { ...validInput, password: "  example-only-long-password  " };
   const res = await request(app).post("/api/auth/register").send(input);
@@ -55,6 +64,10 @@ test("invalid registration input never reaches database creation", async (t) => 
     { ...validInput, password: 123456789012 },
     { ...validInput, userId: "spoofed-owner" },
     { ...validInput, passwordHash: "client-supplied" },
+    { ...validInput, emailVerifiedAt: new Date() },
+    { ...validInput, registrationProof: undefined },
+    { ...validInput, registrationProof: "invalid" },
+    { ...validInput, registrationProof: "a".repeat(42) + "!" },
   ];
   for (const input of invalidInputs) {
     const res = await request(app).post("/api/auth/register").send(input);
@@ -68,7 +81,7 @@ test("invalid registration input never reaches database creation", async (t) => 
   assert.equal(create.mock.callCount(), 0);
 });
 
-test("duplicate email database errors become safe 409 responses", async (t) => {
+test("duplicate email database errors become generic 400 responses", async (t) => {
   t.mock.method(User, "init", async () => User);
   t.mock.method(User, "create", async () => {
     throw Object.assign(new Error("private database document details"), {
@@ -76,8 +89,8 @@ test("duplicate email database errors become safe 409 responses", async (t) => {
     });
   });
   const res = await request(app).post("/api/auth/register").send(validInput);
-  assert.equal(res.status, 409);
-  assert.equal(res.body.message, "Email is already registered");
+  assert.equal(res.status, 400);
+  assert.equal(res.body.message, "Registration could not be completed");
   assert.equal(res.body.errors, null);
 });
 

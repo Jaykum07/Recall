@@ -20,10 +20,10 @@ Problem and Topic APIs require Bearer authentication and enforce per-user owners
 ```text
 server/
   src/
-    config/        Database connection and JWT configuration
+    config/        Database connection, JWT, and OTP configuration
     controllers/   Request and response handling
     middleware/    CORS, JWT authentication, error handling, and authentication request limits
-    models/        User, Problem, Topic, and Revision schemas
+    models/        User, Problem, Topic, Revision, and OTP challenge schemas
     routes/        Auth, Problem, Topic, Revision, Progress, and health endpoints
     services/      Authentication, Problem, Topic, Revision, and Progress operations
     validators/    Request and field validation
@@ -44,14 +44,15 @@ Copy `server/.env.example` to `server/.env` and set:
 
 ```dotenv
 PORT=5000
-MONGO_URI=mongodb://127.0.0.1:27017/recall_dev
+MONGO_URI=mongodb://127.0.0.1:27017/recall_dev?replicaSet=rs0
 JWT_SECRET=<hex-encoded-secret-generated-locally>
 JWT_ISSUER=recall-api
 JWT_AUDIENCE=recall-client
 CORS_ALLOWED_ORIGINS=http://localhost:5173
 ```
 
-`PORT` is the API port. `MONGO_URI` is your development database URL. Never commit
+`PORT` is the API port. `MONGO_URI` is your development database URL. The example
+assumes a locally initialized single-member replica set named `rs0`. Never commit
 real credentials or `.env`.
 
 Generate a secret locally from the project root. This PowerShell command captures
@@ -74,6 +75,57 @@ Configuration is checked when issuing a token after valid credentials. Missing
 or invalid settings return a generic 500 without a token or configuration details.
 Registration and invalid-credential responses do not depend on JWT settings.
 Restart the server after changing `.env`.
+
+### OTP foundation configuration
+
+The OTP foundation uses two independent hex-encoded secrets of at least 32
+random bytes. `OTP_HMAC_SECRET` protects OTP digests, and
+`EMAIL_RATE_LIMIT_HMAC_SECRET` protects email rate-limit keys. Generate
+each secret separately without printing it:
+
+```powershell
+$recallOtpSecret = node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('hex'))"
+$recallEmailRateLimitSecret = node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('hex'))"
+```
+
+Use those values for the matching variables in `server/.env`. Do not share or
+commit them. The values must be valid even-length hex, contain at least 64 hex
+characters, differ from each other, and not consist of one repeated byte. Format
+checks cannot prove randomness, so generate each value independently as above.
+The configuration helper validates these settings when called. Startup and login
+do not require them. The email send and verification steps require them.
+
+The registration OTP email adapter sends through Resend using `EMAIL_PROVIDER_API_KEY`
+and `EMAIL_FROM`. Set `EMAIL_FROM` to an address at a sender domain you own and
+have verified in Resend, for example `Recall <verify@example.com>`. Add the key
+and sender to `server/.env` without committing them. Provider configuration is
+validated when the adapter is called, so the existing application can start
+without it. The adapter uses an eight-second timeout and a challenge-specific
+idempotency key. Resend retains idempotency keys for 24 hours. A later retry for
+the same challenge must use the same recipient, code, and sender. The adapter
+does not automatically retry. Resend acceptance does not guarantee delivery to
+the inbox. New users request a code, verify it, and submit the resulting proof
+with name, email, and password to register.
+
+OTP challenges have a unique normalized email and a TTL cleanup date. Their
+database collection validator keeps the cleanup date at or after any proof
+expiry. Verification explicitly checks OTP expiration because TTL deletion is
+asynchronous. A correct code produces a registration proof valid for 10 minutes.
+Only its hash is stored. Five incorrect attempts exhaust the challenge.
+Registration consumes the unexpired proof and creates the verified User in one
+MongoDB transaction. Duplicate emails and invalid proofs receive the same generic
+400 response. Existing users can still log in without an `emailVerifiedAt` value.
+Use a transaction-capable replica set in local development and an appropriate
+replica-set topology in production.
+
+The OTP rate-limit middleware uses shared MongoDB counters for both
+hourly and daily windows. Send limits are 5 per email and 10 per IP per hour,
+and 10 per email and 30 per IP per day. Verify limits are 10 per email and 30
+per IP per hour, and 20 per email and 100 per IP per day. Email keys are HMACs
+of validated, normalized addresses. IP limits return 429, while email suppression
+uses the shared generic send or invalid-verification response. Store and OTP
+configuration errors fail closed. The send endpoint uses the generic response
+helper. Verification uses the generic invalid-code response for email suppression.
 
 ### Browser access
 
@@ -103,6 +155,8 @@ require a valid Bearer token. See the [CORS API contract](../docs/api.md#browser
 | ------ | ---------------------------------------- | -------------------------------------------------------------------------------------------- |
 | POST   | `/api/auth/register`                     | Create an account                                                                            |
 | POST   | `/api/auth/login`                        | Verify credentials and return an access token and safe user details                          |
+| POST   | `/api/auth/verification/send`            | Request a registration email verification code                                               |
+| POST   | `/api/auth/verification/verify`          | Verify a code and receive a short-lived registration proof                                   |
 | GET    | `/api/health`                            | Check that the API responds                                                                  |
 | GET    | `/api/progress/summary`                  | Authenticated owned Problem, due, overdue and completed-revision counts; no query parameters |
 | POST   | `/api/problems`                          | Add a problem                                                                                |
@@ -253,7 +307,7 @@ MongoDB multi-document transactions require a replica set or sharded cluster.
 Production deployment needs an appropriate replica-set topology for availability
 and transaction support.
 
-The latest recorded full backend run passed 203 tests with 0 failures and 0 skips,
+The latest recorded full backend run passed 258 tests with 0 failures and 0 skips,
 with isolated MongoDB enabled. Earlier checkpoint runs below are retained as historical
 verification milestones.
 

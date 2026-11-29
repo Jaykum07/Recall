@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { test } from "node:test";
 import mongoose from "mongoose";
 import { startTestMongoDB } from "./helpers/mongodb.js";
+import { createVerifiedChallenge } from "./helpers/verified-challenge.js";
 import request from "supertest";
 import app from "../src/app.js";
 import Problem from "../src/models/problem.model.js";
@@ -22,7 +23,7 @@ test("Revision lifecycle HTTP in isolated MongoDB", {
   const users = [];
   for (const name of ["User A", "User B"]) {
     const credentials = { email: `${name.replaceAll(" ", "").toLowerCase()}@example.com`, password: "example-only-ownership-password" };
-    const registered = await request(app).post("/api/auth/register").send({ name, ...credentials });
+    const registered = await request(app).post("/api/auth/register").send({ name, ...credentials, registrationProof: await createVerifiedChallenge(credentials.email) });
     assert.equal(registered.status, 201);
     const login = await request(app).post("/api/auth/login").send(credentials);
     assert.equal(login.status, 200);

@@ -6,6 +6,7 @@ import express from "express";
 import jwt from "jsonwebtoken";
 import mongoose from "mongoose";
 import { startTestMongoDB } from "./helpers/mongodb.js";
+import { createVerifiedChallenge } from "./helpers/verified-challenge.js";
 import request from "supertest";
 import app from "../src/app.js";
 import User from "../src/models/user.model.js";
@@ -27,7 +28,8 @@ test("registration persists safely and enforces unique email in isolated MongoDB
   const legacyId = new mongoose.Types.ObjectId();
   await problems.insertOne({ _id: legacyId, problemInfo: { problemName: "Legacy ownerless fixture" } });
   const legacyBefore = await problems.findOne({ _id: legacyId });
-  const input = { name: "Jay", email: " JAY@example.com ", password: "example-only-long-password" };
+  const input = { name: "Jay", email: " JAY@example.com ", password: "example-only-long-password",
+    registrationProof: await createVerifiedChallenge("jay@example.com") };
   const res = await request(app).post("/api/auth/register").send(input);
   assert.equal(res.status, 201);
   const accountId = res.body.data.user.id;
@@ -59,12 +61,14 @@ test("registration persists safely and enforces unique email in isolated MongoDB
   assert.equal(unknownEmail.status, 401);
   assert.deepEqual(wrongPassword.body, unknownEmail.body);
 
-  const duplicate = await request(app).post("/api/auth/register").send({ ...input, email: "jay@example.com" });
-  assert.equal(duplicate.status, 409);
+  const duplicateProof = await createVerifiedChallenge("jay@example.com");
+  const duplicate = await request(app).post("/api/auth/register").send({ ...input, email: "jay@example.com", registrationProof: duplicateProof });
+  assert.equal(duplicate.status, 400);
+  const concurrentProof = await createVerifiedChallenge("concurrent@example.com");
   const results = await Promise.all([1, 2].map(() => request(app).post("/api/auth/register").send({
-    ...input, email: "concurrent@example.com",
+    ...input, email: "concurrent@example.com", registrationProof: concurrentProof,
   })));
-  assert.deepEqual(results.map((result) => result.status).sort(), [201, 409]);
+  assert.deepEqual(results.map((result) => result.status).sort(), [201, 400]);
   assert.equal(await User.countDocuments({ email: "concurrent@example.com" }), 1);
   assert.equal(await User.countDocuments(), 2);
   assert.deepEqual(await mongoose.connection.db.collection("problems").findOne({ _id: legacyId }), legacyBefore);
@@ -142,7 +146,7 @@ test("registration persists safely and enforces unique email in isolated MongoDB
   await t.test("health, registration, and login remain public without tokens", async () => {
     assert.equal((await request(app).get("/api/health")).status, 200);
     const registered = await request(app).post("/api/auth/register")
-      .send({ ...input, email: "public-auth@example.com" });
+      .send({ ...input, email: "public-auth@example.com", registrationProof: await createVerifiedChallenge("public-auth@example.com") });
     assert.equal(registered.status, 201);
     const publicLogin = await request(app).post("/api/auth/login")
       .send({ email: "public-auth@example.com", password: input.password });
