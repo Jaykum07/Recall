@@ -8,6 +8,8 @@ import { RegisterPage } from './auth/RegisterPage'
 import { ProblemsPage } from './problems/ProblemsPage'
 import { ProblemDetail } from './problems/ProblemDetail'
 import { ProblemForm } from './problems/ProblemForm'
+import { TopicsPage } from './topics/TopicsPage'
+import { RevisionsPage } from './revisions/RevisionsPage'
 
 export default function App() {
   return (
@@ -22,7 +24,9 @@ export default function App() {
             <Route path="/problems/new" element={<ProblemForm />} />
             <Route path="/problems/:id" element={<ProblemDetail />} />
             <Route path="/problems/:id/edit" element={<ProblemForm />} />
-            {modules.filter((module) => module.path !== '/problems').map((module) => (
+            <Route path="/topics" element={<TopicsPage />} />
+            <Route path="/revisions" element={<RevisionsPage />} />
+            {modules.filter((module) => !['/problems', '/topics', '/revisions'].includes(module.path)).map((module) => (
               <Route key={module.path} path={module.path} element={<ModulePage module={module} />} />
             ))}
           </Route>
