@@ -5,6 +5,9 @@ import { modules } from './app/modules'
 import { LoginPage } from './auth/LoginPage'
 import { ProtectedRoute } from './auth/ProtectedRoute'
 import { RegisterPage } from './auth/RegisterPage'
+import { ProblemsPage } from './problems/ProblemsPage'
+import { ProblemDetail } from './problems/ProblemDetail'
+import { ProblemForm } from './problems/ProblemForm'
 
 export default function App() {
   return (
@@ -15,7 +18,11 @@ export default function App() {
         <Route path="/" element={<Navigate to="/dashboard" replace />} />
         <Route element={<ProtectedRoute />}>
           <Route element={<AppLayout />}>
-            {modules.map((module) => (
+            <Route path="/problems" element={<ProblemsPage />} />
+            <Route path="/problems/new" element={<ProblemForm />} />
+            <Route path="/problems/:id" element={<ProblemDetail />} />
+            <Route path="/problems/:id/edit" element={<ProblemForm />} />
+            {modules.filter((module) => module.path !== '/problems').map((module) => (
               <Route key={module.path} path={module.path} element={<ModulePage module={module} />} />
             ))}
           </Route>

@@ -8,16 +8,17 @@ export function AppLayout() {
   const { pathname } = useLocation()
   const main = useRef(null)
   const previousPath = useRef(pathname)
-  const currentModule = modules.find(({ path }) => matchPath(path, pathname))
+  const currentModule = modules.find(({ path }) => matchPath(path === '/problems' ? '/problems/*' : path, pathname))
   const currentLabel = currentModule?.label ?? 'Page not found'
+  const title = pathname === '/problems/new' ? 'Add a problem' : matchPath('/problems/:id/edit', pathname) ? 'Edit problem' : matchPath('/problems/:id', pathname) ? 'Problem details' : currentLabel
 
   useEffect(() => {
-    document.title = `${currentLabel} | Recall`
+    document.title = `${title} | Recall`
     if (previousPath.current !== '/' && previousPath.current !== pathname) {
       main.current.focus()
     }
     previousPath.current = pathname
-  }, [currentLabel, pathname])
+  }, [title, pathname])
 
   return (
     <div className="min-h-dvh md:grid md:grid-cols-[13rem_minmax(0,1fr)] lg:grid-cols-[15.5rem_minmax(0,1fr)]">

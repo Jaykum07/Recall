@@ -130,6 +130,7 @@ export function LoginPage() {
           <p className="mt-2 text-muted">
             Welcome back to your Recall workspace.
           </p>
+          {location.state?.message && <p role="status" className="mt-4 text-sm text-muted">{location.state.message}</p>}
           <form className="mt-7 space-y-5" onSubmit={handleSubmit} noValidate>
             <div>
               <label htmlFor="email" className="block text-sm font-semibold">
