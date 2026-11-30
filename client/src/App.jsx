@@ -10,6 +10,8 @@ import { ProblemDetail } from './problems/ProblemDetail'
 import { ProblemForm } from './problems/ProblemForm'
 import { TopicsPage } from './topics/TopicsPage'
 import { RevisionsPage } from './revisions/RevisionsPage'
+import { DashboardPage } from './dashboard/DashboardPage'
+import { ProgressPage } from './progress/ProgressPage'
 
 export default function App() {
   return (
@@ -26,7 +28,9 @@ export default function App() {
             <Route path="/problems/:id/edit" element={<ProblemForm />} />
             <Route path="/topics" element={<TopicsPage />} />
             <Route path="/revisions" element={<RevisionsPage />} />
-            {modules.filter((module) => !['/problems', '/topics', '/revisions'].includes(module.path)).map((module) => (
+            <Route path="/dashboard" element={<DashboardPage />} />
+            <Route path="/progress" element={<ProgressPage />} />
+            {modules.filter((module) => !['/problems', '/topics', '/revisions', '/dashboard', '/progress'].includes(module.path)).map((module) => (
               <Route key={module.path} path={module.path} element={<ModulePage module={module} />} />
             ))}
           </Route>
