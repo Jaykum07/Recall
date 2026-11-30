@@ -4,12 +4,14 @@ import { ModulePage, NotFoundPage } from './app/ModulePage'
 import { modules } from './app/modules'
 import { LoginPage } from './auth/LoginPage'
 import { ProtectedRoute } from './auth/ProtectedRoute'
+import { RegisterPage } from './auth/RegisterPage'
 
 export default function App() {
   return (
     <BrowserRouter>
       <Routes>
         <Route path="/login" element={<LoginPage />} />
+        <Route path="/register" element={<RegisterPage />} />
         <Route path="/" element={<Navigate to="/dashboard" replace />} />
         <Route element={<ProtectedRoute />}>
           <Route element={<AppLayout />}>

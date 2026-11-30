@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Navigate, useLocation, useNavigate } from "react-router-dom";
+import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { Brand } from "../components/layout/SidebarNavigation";
 import { ApiError, apiRequest } from "../lib/api";
 import { useAuth } from "./auth-context";
@@ -193,6 +193,12 @@ export function LoginPage() {
               {isSubmitting ? "Logging in…" : "Log in"}
             </button>
           </form>
+          <p className="mt-6 text-sm text-muted">
+            New to Recall?{" "}
+            <Link to="/register" className="font-semibold text-accent hover:underline">
+              Create account
+            </Link>
+          </p>
         </section>
       </div>
     </main>
