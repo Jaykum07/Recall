@@ -45,6 +45,20 @@ test(
       return true;
     };
 
+    await t.test("legacy users get a hidden coordination value and failed writes roll it back", async () => {
+      await User.collection.updateOne({ _id: userB._id }, { $unset: { topicHierarchyVersion: "" } });
+      await createTopicService({ name: "Legacy User Topic" }, userB._id);
+      const raw = await User.collection.findOne({ _id: userB._id });
+      assert.equal(raw.topicHierarchyVersion, 1);
+      const normal = await User.findById(userB._id).lean();
+      assert.equal(normal.topicHierarchyVersion, undefined);
+      const selected = await User.findById(userB._id).select("+topicHierarchyVersion");
+      assert.equal(selected.toJSON().topicHierarchyVersion, undefined);
+      assert.equal(selected.toObject().topicHierarchyVersion, undefined);
+      await assert.rejects(createTopicService({ name: "legacy user topic" }, userB._id), expectStatus(409));
+      assert.equal((await User.collection.findOne({ _id: userB._id })).topicHierarchyVersion, 1);
+    });
+
     await t.test("creates root and child Topics", async () => {
       const root = await createTopicService(
         { name: "  DSA  ", description: "Data structures" },
@@ -153,6 +167,99 @@ test(
         ),
         expectStatus(400)
       );
+    });
+
+    await t.test("moves between root and child and preserves rejected hierarchies", async () => {
+      const root = await createTopicService({ name: "Move Root" }, userA._id);
+      const child = await createTopicService({ name: "Move Child" }, userA._id);
+      const nested = await updateTopicService(child.id, { parentTopicId: root.id }, userA._id);
+      assert.equal(nested.parentTopicId.toString(), root.id);
+      await assert.rejects(updateTopicService(root.id, { parentTopicId: child.id }, userA._id), expectStatus(400));
+      assert.equal((await Topic.findById(root.id)).parentTopicId, null);
+      const moved = await updateTopicService(child.id, { parentTopicId: null }, userA._id);
+      assert.equal(moved.parentTopicId, null);
+    });
+
+    await t.test("malformed cycles terminate and are rejected without writes", async () => {
+      const first = await createTopicService({ name: "Malformed A" }, userA._id);
+      const second = await createTopicService({ name: "Malformed B" }, userA._id);
+      const target = await createTopicService({ name: "Malformed Target" }, userA._id);
+      await Topic.collection.updateOne({ _id: first._id }, { $set: { parentTopicId: second._id } });
+      await Topic.collection.updateOne({ _id: second._id }, { $set: { parentTopicId: first._id } });
+      await assert.rejects(updateTopicService(target.id, { parentTopicId: first.id }, userA._id), expectStatus(400));
+      await assert.rejects(updateTopicService(target.id, { parentTopicId: null }, userA._id), expectStatus(400));
+      await assert.rejects(createTopicService({ name: "Malformed Child", parentTopicId: first.id }, userA._id), expectStatus(400));
+      assert.equal((await Topic.findById(target.id)).parentTopicId, null);
+      // A root move can repair the cycle when it leaves the hierarchy acyclic.
+      await updateTopicService(first.id, { parentTopicId: null }, userA._id);
+    });
+
+    await t.test("opposing concurrent moves serialize on the same user's record", async (race) => {
+      const first = await createTopicService({ name: "Concurrent A" }, userA._id);
+      const second = await createTopicService({ name: "Concurrent B" }, userA._id);
+      const update = User.collection.updateOne.bind(User.collection);
+      let arrivals = 0;
+      let signalFirstWrite;
+      let release;
+      const firstWrite = new Promise((resolve) => { signalFirstWrite = resolve; });
+      const barrier = new Promise((resolve) => { release = resolve; });
+      const mock = race.mock.method(User.collection, "updateOne", async (...args) => {
+        const attempt = ++arrivals;
+        if (attempt === 1) {
+          const result = await update(...args);
+          signalFirstWrite();
+          await barrier;
+          return result;
+        }
+        if (attempt === 2) {
+          await firstWrite;
+          try {
+            return await update(...args);
+          } finally {
+            release();
+          }
+        }
+        return update(...args);
+      });
+      const results = await Promise.allSettled([
+        updateTopicService(first.id, { parentTopicId: second.id }, userA._id),
+        updateTopicService(second.id, { parentTopicId: first.id }, userA._id),
+      ]);
+      mock.mock.restore();
+      assert.ok(arrivals >= 3, "the conflicting transaction must retry");
+      assert.equal(results.filter((result) => result.status === "fulfilled").length, 1);
+      const rejected = results.find((result) => result.status === "rejected").reason;
+      assert.equal(rejected.statusCode, 400);
+      assert.equal(rejected.message, "Topic hierarchy cannot contain cycles");
+      const savedFirst = await Topic.findById(first.id).lean();
+      const savedSecond = await Topic.findById(second.id).lean();
+      assert.notEqual(Boolean(savedFirst.parentTopicId), Boolean(savedSecond.parentTopicId));
+      const leaf = savedFirst.parentTopicId ? first : second;
+      const later = await createTopicService({ name: "Concurrent Later", parentTopicId: leaf.id }, userA._id);
+      assert.equal(later.parentTopicId.toString(), leaf.id);
+    });
+
+    await t.test("hierarchy transactions for different users remain independent", async (race) => {
+      const first = await createTopicService({ name: "Independent A" }, userA._id);
+      const second = await createTopicService({ name: "Independent B" }, userB._id);
+      const update = User.collection.updateOne.bind(User.collection);
+      let arrivals = 0;
+      let release;
+      const barrier = new Promise((resolve) => { release = resolve; });
+      const mock = race.mock.method(User.collection, "updateOne", async (...args) => {
+        if (++arrivals <= 2) {
+          if (arrivals === 2) release();
+          await barrier;
+        }
+        return update(...args);
+      });
+      const results = await Promise.all([
+        updateTopicService(first.id, { parentTopicId: null }, userA._id),
+        updateTopicService(second.id, { parentTopicId: null }, userB._id),
+      ]);
+      mock.mock.restore();
+      assert.equal(results.length, 2);
+      assert.equal(arrivals, 2);
     });
 
     await t.test(

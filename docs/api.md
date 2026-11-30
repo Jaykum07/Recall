@@ -529,9 +529,10 @@ are rejected with **400**. Successful updates return **200 OK** with message
 A Topic can be deleted only when it has no child Topics and no Problem references.
 The reference check covers Problems across the database, so a reference from a
 Problem owned by another user also blocks deletion. The API does not cascade-delete
-children or modify Problems. The child/reference checks and final delete are separate
-database operations, not a cross-collection transaction; concurrent writes can race
-with these checks. Successful deletion returns **200 OK** with message
+children or modify Problems. Topic hierarchy writes use transactions coordinated
+per user, including the child check and deletion. Problem association writes do not
+share that coordination, so a concurrent association can still race the Problem
+reference check. Topic writes require transaction-capable MongoDB. Successful deletion returns **200 OK** with message
 `Topic deleted` and the deleted Topic in `data`.
 
 ### Topic naming and hierarchy rules
@@ -541,7 +542,9 @@ with these checks. Successful deletion returns **200 OK** with message
   A user cannot create the same normalized name twice under the same parent (or
   twice at the root level). Different users may use the same name, and a user may
   reuse a name under different parents.
-- Parent Topics must be owned by the same user. Hierarchy cycles are rejected.
+- Parent Topics must be owned by the same user. Hierarchy cycles are rejected,
+  including cycles already present in an ancestor chain. Reparenting also rejects
+  a resulting hierarchy containing a cycle elsewhere.
 - Deletion returns **409** with `Topic has child Topics` when children exist, or
   `Topic is assigned to Problems` when a Problem references the Topic.
 

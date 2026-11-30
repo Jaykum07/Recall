@@ -422,8 +422,12 @@ Parent Topics must belong to the same user. Self-parenting and hierarchy cycles
 return 400. Duplicate normalized names at one hierarchy level return 409. Missing
 or foreign Topics return 404. Deletion returns 409 when child Topics exist or when
 any Problem in the database references the Topic, including a Problem owned by
-another user. The child/reference checks and final delete are separate operations;
-they are not protected by a cross-collection transaction against concurrent writes.
+another user. Topic creation, updates, and deletion use replica-set transactions and
+a per-user coordination write to serialize hierarchy changes across API instances.
+They require transaction-capable MongoDB and write access to the owning User. The
+existing unique Topic index must be present. The transaction checks Problem
+references, but Problem association writes do not share this coordination point,
+so a concurrent association can still race Topic deletion.
 
 The Problem schema defines `problemInfo.topicIds` as an ObjectId array referencing
 `Topic`, defaulting to `[]`, with a duplicate-ID model validator. The Problem

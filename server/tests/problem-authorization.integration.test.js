@@ -7,6 +7,8 @@ import { createVerifiedChallenge } from "./helpers/verified-challenge.js";
 import request from "supertest";
 import app from "../src/app.js";
 import Problem from "../src/models/problem.model.js";
+import Topic from "../src/models/topic.model.js";
+import User from "../src/models/user.model.js";
 
 // Never load .env or use MONGO_URI: every write goes to this disposable database.
 test("Problem APIs enforce ownership for two authenticated users in isolated MongoDB", {
@@ -521,6 +523,43 @@ test("Problem APIs enforce ownership for two authenticated users in isolated Mon
 
     assert.equal(updated.status, 200);
     assert.equal(updated.body.data.name, "HTTP Arrays Updated");
+  });
+
+  await t.test("opposing Topic reparent requests cannot commit a cycle", async (race) => {
+    const first = await send(a, "post", "/api/topics").send({ name: "HTTP Concurrent A" });
+    const second = await send(a, "post", "/api/topics").send({ name: "HTTP Concurrent B" });
+    assert.equal(first.status, 201);
+    assert.equal(second.status, 201);
+    const update = User.collection.updateOne.bind(User.collection);
+    let attempts = 0;
+    let signalWrite;
+    let release;
+    const firstWrite = new Promise((resolve) => { signalWrite = resolve; });
+    const barrier = new Promise((resolve) => { release = resolve; });
+    const mock = race.mock.method(User.collection, "updateOne", async (...args) => {
+      const attempt = ++attempts;
+      if (attempt === 1) {
+        const result = await update(...args);
+        signalWrite();
+        await barrier;
+        return result;
+      }
+      if (attempt === 2) {
+        await firstWrite;
+        try { return await update(...args); } finally { release(); }
+      }
+      return update(...args);
+    });
+    const responses = await Promise.all([
+      send(a, "patch", `/api/topics/${first.body.data._id}`).send({ parentTopicId: second.body.data._id }),
+      send(a, "patch", `/api/topics/${second.body.data._id}`).send({ parentTopicId: first.body.data._id }),
+    ]);
+    mock.mock.restore();
+    assert.ok(attempts >= 3);
+    assert.deepEqual(responses.map((response) => response.status).sort(), [200, 400]);
+    assert.equal(responses.find((response) => response.status === 400).body.message, "Topic hierarchy cannot contain cycles");
+    const topics = await Topic.find({ _id: { $in: [first.body.data._id, second.body.data._id] } }).lean();
+    assert.equal(topics.filter((topic) => topic.parentTopicId).length, 1);
   });
 
   await t.test("Problem APIs enforce Topic ownership on create and update", async () => {

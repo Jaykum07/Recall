@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 
 const removePasswordHash = (doc, result) => {
   delete result.passwordHash;
+  delete result.topicHierarchyVersion;
   return result;
 };
 
@@ -18,6 +19,7 @@ const userSchema = new mongoose.Schema(
     },
     passwordHash: { type: String, required: true, select: false },
     emailVerifiedAt: { type: Date, default: null },
+    topicHierarchyVersion: { type: Number, default: 0, select: false },
   },
   {
     timestamps: true,
