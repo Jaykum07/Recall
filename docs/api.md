@@ -880,7 +880,9 @@ ID; **404** if absent, owned by another user, or ownerless; **500** for unexpect
 Use the ID of a Problem owned by the authenticated user. Send a real calendar
 date in `YYYY-MM-DD` format. Recall stores that day at UTC midnight. The owner,
 revision number and initial state are server-assigned. Supply a date explicitly
-on every schedule request. Valid past and future calendar dates are accepted.
+on every schedule request. The date must be on or after the Problem's first
+solved UTC calendar day. A valid earlier day returns **400** with a `scheduledFor`
+field error.
 
 Example **201 Created** response:
 
@@ -978,8 +980,9 @@ Unknown/client-controlled body fields (including `userId`, `problemId`, `status`
 
 Complete requires finite numeric confidence from 0 through 5, including decimals
 and zero. It sets `completedAt` using server time. Skip keeps completion time and
-confidence null. Reschedule accepts a real `YYYY-MM-DD` calendar date, stores UTC
-midnight, and permits past or future dates. It updates the same pending record
+confidence null. Reschedule accepts a real `YYYY-MM-DD` calendar date on or after
+the Problem's first solved UTC calendar day and stores UTC midnight. An earlier
+day returns **400** with a `scheduledFor` field error. It updates the same pending record
 without changing its ID or revision number.
 
 HTTP 200 returns `{ "success": true, "message": "Revision completed", "data": ... }`,

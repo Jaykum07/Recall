@@ -9,11 +9,33 @@ async function requireOwnedProblem(problemId, userId) {
   }
 }
 
+async function validateScheduledDay(problemId, userId, scheduledFor) {
+  const problem = await Problem.findOne({ _id: problemId, userId })
+    .select("userLearningInfo.firstSolvedAt")
+    .lean();
+  if (!problem) {
+    throw Object.assign(new Error("Problem not found"), { statusCode: 404 });
+  }
+  const firstSolvedAt = problem.userLearningInfo?.firstSolvedAt;
+  if (!(firstSolvedAt instanceof Date) || !Number.isFinite(firstSolvedAt.getTime())) {
+    throw new Error("Problem first solved date is unavailable");
+  }
+  const firstSolvedDay = new Date(firstSolvedAt);
+  firstSolvedDay.setUTCHours(0, 0, 0, 0);
+  if (scheduledFor < firstSolvedDay) {
+    throw Object.assign(new Error("Validation failed"), {
+      statusCode: 400,
+      errors: [{ field: "scheduledFor", message: "Revision date cannot be before the problem's first solved date" }],
+    });
+  }
+}
+
 export async function createRevisionService(
   { problemId, scheduledFor },
   userId
 ) {
   await requireOwnedProblem(problemId, userId);
+  await validateScheduledDay(problemId, userId, scheduledFor);
   await Revision.init();
   const latest = await Revision.findOne({ problemId, userId })
     .sort({ revisionNumber: -1 })
@@ -64,6 +86,9 @@ async function requireOwnedRevision(id, userId) {
 async function updatePendingRevision(id, expectedVersion, userId, changes) {
   const { problemId } = await requireOwnedRevision(id, userId);
   await requireOwnedProblem(problemId, userId);
+  if (changes.scheduledFor !== undefined) {
+    await validateScheduledDay(problemId, userId, changes.scheduledFor);
+  }
   const revision = await Revision.findOneAndUpdate(
     { _id: id, userId, problemId, status: "pending", __v: expectedVersion },
     { $set: changes, $inc: { __v: 1 } },

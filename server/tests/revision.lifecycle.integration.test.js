@@ -54,6 +54,36 @@ test("Revision lifecycle HTTP in isolated MongoDB", {
     return { parent, revision: response.body.data };
   };
 
+  await t.test("scheduling and rescheduling respect the owned Problem's UTC first-solved day", async () => {
+    const invalidDay = (response) => {
+      assert.equal(response.status, 400);
+      assert.equal(response.body.message, "Validation failed");
+      assert.ok(response.body.errors.some((error) => error.field === "scheduledFor"));
+    };
+    for (const firstSolvedAt of ["2026-11-30T23:30:00-05:00", "2026-12-01T05:30:00+05:30"]) {
+      const parent = await Problem.create({
+        userId: a.id,
+        problemInfo: { problemName: "UTC first solved", problemUrl: "https://example.org/problem", platform: "other", difficulty: "easy" },
+        userLearningInfo: { confidence: 3, firstSolvedAt, lastSolvedAt: firstSolvedAt },
+      });
+      const schedule = (user, scheduledFor) => send(user, "post", "/api/revisions").send({ problemId: parent.id, scheduledFor });
+
+      errorIs(await schedule(b, "2026-11-30"), 404, "Problem not found");
+      invalidDay(await schedule(a, "2026-11-30"));
+      assert.equal(await Revision.countDocuments({ problemId: parent._id }), 0);
+      const first = await schedule(a, "2026-12-01");
+      assert.equal(first.status, 201);
+      const before = await snapshot(first.body.data._id);
+      invalidDay(await patch("reschedule", first.body.data._id, { scheduledFor: "2026-11-30", expectedVersion: 0 }));
+      assert.deepEqual(await snapshot(first.body.data._id), before);
+      errorIs(await patch("reschedule", first.body.data._id, { scheduledFor: "2026-12-02", expectedVersion: 0 }, b), 404, "Revision not found");
+      assert.equal((await patch("reschedule", first.body.data._id, { scheduledFor: "2026-12-01", expectedVersion: 0 })).status, 200);
+      assert.equal((await patch("reschedule", first.body.data._id, { scheduledFor: "2026-12-02", expectedVersion: 1 })).status, 200);
+      assert.equal((await patch("skip", first.body.data._id, { expectedVersion: 2 })).status, 200);
+      assert.equal((await schedule(a, "2026-12-02")).status, 201);
+    }
+  });
+
   await t.test("all actions persist their state with exactly one version increment", async () => {
     for (const [action, body, message] of actions) {
       const { parent, revision } = await fixture();
