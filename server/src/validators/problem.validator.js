@@ -56,6 +56,7 @@ const createProblemSchema = z.object({
 
 const updateProblemSchema = z
   .object({
+    expectedVersion: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 1),
     problemInfo: z.object({
       topicIds: topicIdsSchema,
     }).strict().optional(),

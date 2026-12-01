@@ -131,7 +131,7 @@ test("registration persists safely and enforces unique email in isolated MongoDB
     assert.equal(fetched.body.data._id, problemId);
 
     const updated = await request(app).patch(`/api/problems/${problemId}`).set("Authorization", authorization)
-      .send({ userLearningInfo: { confidence: 4 } });
+      .send({ expectedVersion: 0, userLearningInfo: { confidence: 4 } });
     assert.equal(updated.status, 200);
     assert.equal(updated.body.data.userLearningInfo.confidence, 4);
     assert.equal((await Problem.findById(problemId)).userLearningInfo.confidence, 4);

@@ -48,7 +48,7 @@ test("Topic deletion and Problem association transactions serialize", {
         });
         const associate = () => operation === "create"
           ? createProblemService(problemData("Created problem", [topic.id]), user.id)
-          : updateProblemService(existing.id, { problemInfo: { topicIds: [topic.id] } }, user.id);
+          : updateProblemService(existing.id, { expectedVersion: 0, problemInfo: { topicIds: [topic.id] } }, user.id);
         const remove = () => deleteTopicService(topic.id, user.id);
         const first = deletionFirst ? remove() : associate();
         await acquired;
@@ -81,14 +81,14 @@ test("Topic deletion and Problem association transactions serialize", {
     const problem = await createProblemService(problemData("Multi topic problem", [first.id, second.id]), user.id);
     const before = await User.collection.findOne({ _id: user._id });
     for (const invalid of [foreign.id, new mongoose.Types.ObjectId().toString()]) {
-      await assert.rejects(updateProblemService(problem.id, { problemInfo: { topicIds: [first.id, invalid] } }, user.id), { statusCode: 404 });
+      await assert.rejects(updateProblemService(problem.id, { expectedVersion: 0, problemInfo: { topicIds: [first.id, invalid] } }, user.id), { statusCode: 404 });
       await assert.rejects(createProblemService(problemData("Invalid topics", [first.id, invalid]), user.id), { statusCode: 404 });
     }
     const after = await User.collection.findOne({ _id: user._id });
     assert.equal(after.topicHierarchyVersion, before.topicHierarchyVersion);
     const unchanged = await Problem.findById(problem.id).lean();
     assert.deepEqual(unchanged.problemInfo.topicIds.map(String), [first.id, second.id]);
-    await updateProblemService(problem.id, { problemInfo: { topicIds: [] } }, user.id);
+    await updateProblemService(problem.id, { expectedVersion: 0, problemInfo: { topicIds: [] } }, user.id);
     assert.deepEqual((await Problem.findById(problem.id)).problemInfo.topicIds, []);
     await deleteTopicService(first.id, user.id);
   });

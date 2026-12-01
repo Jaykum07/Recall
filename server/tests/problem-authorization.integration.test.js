@@ -31,7 +31,22 @@ test("Problem APIs enforce ownership for two authenticated users in isolated Mon
     users.push({ id: login.body.data.user.id, token: login.body.data.accessToken });
   }
   const [a, b] = users;
-  const send = (user, method, url) => request(app)[method](url).set("Authorization", `Bearer ${user.token}`);
+  const send = (user, method, url) => {
+    const pending = request(app)[method](url).set("Authorization", `Bearer ${user.token}`);
+    if (method === "patch") {
+      const sendBody = pending.send.bind(pending);
+      pending.send = (body) => {
+        if (!body || typeof body !== "object" || Array.isArray(body) || Object.hasOwn(body, "expectedVersion")) return sendBody(body);
+        return (async () => {
+          const id = url.split("/").at(-1);
+          const model = url.startsWith("/api/topics/") ? Topic : Problem;
+          const document = mongoose.isObjectIdOrHexString(id) ? await model.findById(id).lean() : null;
+          return sendBody({ ...body, expectedVersion: document?.__v ?? 0 });
+        })();
+      };
+    }
+    return pending;
+  };
   const content = (name, overrides = {}) => ({
     problemInfo: {
       problemName: name, problemUrl: "https://example.com/problem",
@@ -51,6 +66,50 @@ test("Problem APIs enforce ownership for two authenticated users in isolated Mon
   const legacyBefore = await collection.findOne({ _id: legacyId });
   let primary;
   let spoofed;
+
+  await t.test("Problem and Topic updates reject stale versions and preserve ownership", async () => {
+    const problem = await create(a, content("Versioned problem"));
+    const topicResponse = await send(a, "post", "/api/topics").send({ name: "Versioned topic" });
+    const topic = topicResponse.body.data;
+    assert.equal(problem.__v, 0);
+    assert.equal(topic.__v, 0);
+    for (const [path, field] of [
+      [`/api/problems/${problem._id}`, { userLearningInfo: { confidence: 2 } }],
+      [`/api/topics/${topic._id}`, { description: "Versioned change" }],
+    ]) {
+      for (const expectedVersion of [null, -1, 0.5, "0", Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER + 1]) {
+        assert.equal((await send(a, "patch", path).send({ ...field, expectedVersion })).status, 400);
+      }
+      const missing = await request(app).patch(path).set("Authorization", `Bearer ${a.token}`).send(field);
+      assert.equal(missing.status, 400);
+      const attempts = await Promise.all([
+        send(a, "patch", path).send({ ...field, expectedVersion: 0 }),
+        send(a, "patch", path).send({ ...field, expectedVersion: 0 }),
+      ]);
+      assert.deepEqual(attempts.map((response) => response.status).sort(), [200, 409]);
+      assert.equal(attempts.find((response) => response.status === 200).body.data.__v, 1);
+      assert.equal((await send(a, "get", path)).body.data.__v, 1);
+      assert.equal((await send(b, "patch", path).send({ ...field, expectedVersion: 1 })).status, 404);
+    }
+    await Problem.collection.updateOne({ _id: new mongoose.Types.ObjectId(problem._id) }, { $unset: { __v: "" } });
+    await Topic.collection.updateOne({ _id: new mongoose.Types.ObjectId(topic._id) }, { $unset: { __v: "" } });
+    for (const [path, field] of [
+      [`/api/problems/${problem._id}`, { userLearningInfo: { confidence: 3 } }],
+      [`/api/topics/${topic._id}`, { description: "Legacy version" }],
+    ]) {
+      assert.equal((await send(a, "get", path)).body.data.__v, 0);
+      const updated = await send(a, "patch", path).send({ ...field, expectedVersion: 0 });
+      assert.equal(updated.status, 200);
+      assert.equal(updated.body.data.__v, 1);
+    }
+    const staleAssociation = await send(a, "patch", `/api/problems/${problem._id}`).send({
+      expectedVersion: 0,
+      problemInfo: { topicIds: [new mongoose.Types.ObjectId().toString()] },
+    });
+    assert.equal(staleAssociation.status, 409);
+    assert.equal((await send(a, "delete", `/api/problems/${problem._id}`)).status, 200);
+    assert.equal((await send(a, "delete", `/api/topics/${topic._id}`)).status, 200);
+  });
 
   await t.test("missing, unparsed, and non-object CREATE bodies return controlled 400 without writes", async (formatTest) => {
     const createQuery = formatTest.mock.method(Problem, "create", () => {
@@ -201,7 +260,7 @@ test("Problem APIs enforce ownership for two authenticated users in isolated Mon
       assert.equal(response.body.data.userLearningInfo[field], value);
       const after = await collection.findOne({ _id: before._id });
       // Apart from the automatic update timestamp, only the supplied field changes.
-      assert.deepEqual({ ...after, updatedAt: before.updatedAt }, {
+      assert.deepEqual({ ...after, updatedAt: before.updatedAt, __v: before.__v }, {
         ...before, userLearningInfo: { ...before.userLearningInfo, [field]: value },
       });
       const fetched = await send(a, "get", `/api/problems/${primary._id}`);
@@ -222,7 +281,7 @@ test("Problem APIs enforce ownership for two authenticated users in isolated Mon
         assert.equal(response.body.data.userLearningInfo[field], value);
       }
       const after = await collection.findOne({ _id: before._id });
-      assert.deepEqual({ ...after, updatedAt: before.updatedAt }, {
+      assert.deepEqual({ ...after, updatedAt: before.updatedAt, __v: before.__v }, {
         ...before, userLearningInfo: { ...before.userLearningInfo, ...updates },
       });
     }

@@ -11,9 +11,14 @@ import {
   createTopicService,
   getTopicsService,
   getTopicService,
-  updateTopicService,
+  updateTopicService as updateTopicWithVersion,
   deleteTopicService,
 } from "../src/services/topic.service.js";
+
+async function updateTopicService(id, data, userId) {
+  const topic = await Topic.findById(id).lean();
+  return updateTopicWithVersion(id, { ...data, expectedVersion: topic?.__v ?? 0 }, userId);
+}
 
 test(
   "Topic service integration in isolated MongoDB",

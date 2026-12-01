@@ -508,13 +508,18 @@ Send at least one supported field:
 
 ```json
 {
+  "expectedVersion": 0,
   "name": "Array Fundamentals",
   "description": "Updated description",
   "parentTopicId": null
 }
 ```
 
-All fields are optional, but the body cannot be empty. `name` and `description`
+`expectedVersion` is required and must be the current `__v` from the Topic. It must
+be a non-negative integer below `Number.MAX_SAFE_INTEGER`. At least one editable
+field is required. A successful update increments `__v` once. A stale version
+returns **409** with `Topic version conflict`. Reload the Topic and review changes
+before submitting again. `name` and `description`
 use the same rules as CREATE. `parentTopicId` can be an owned Topic ID or `null`
 (to move the Topic to the root level). The new parent must belong to the same user.
 Self-parenting and any change that would create a hierarchy cycle return **400**
@@ -581,6 +586,7 @@ the complete association list:
 
 ```json
 {
+  "expectedVersion": 0,
   "problemInfo": {
     "topicIds": ["507f1f77bcf86cd799439011"]
   }
@@ -762,6 +768,7 @@ Response: **200 OK** (problem fields abbreviated):
   "message": "problem with id fetched",
   "data": {
     "_id": "<problem-id>",
+    "__v": 0,
     "problemInfo": { "problemName": "Two Sum" }
   }
 }
@@ -784,6 +791,7 @@ be updated in the same request:
 
 ```json
 {
+  "expectedVersion": 0,
   "problemInfo": {
     "topicIds": ["507f1f77bcf86cd799439012"]
   },
@@ -795,6 +803,11 @@ be updated in the same request:
   }
 }
 ```
+
+`expectedVersion` is required and must match the current Problem `__v` from GET
+or LIST. It must be a non-negative integer below `Number.MAX_SAFE_INTEGER`.
+Successful updates increment `__v` once. A stale version returns **409** with
+`Problem version conflict`. Reload and review the Problem before submitting again.
 
 | Field                | Accepted value                     |
 | -------------------- | ---------------------------------- |
@@ -836,6 +849,7 @@ Response: **200 OK** (problem fields abbreviated):
   "message": "update succesfully",
   "data": {
     "_id": "<problem-id>",
+    "__v": 1,
     "userLearningInfo": {
       "confidence": 4,
       "whatILearned": "Use a map to find the complement.",

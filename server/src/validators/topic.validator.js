@@ -21,11 +21,12 @@ const createTopicBody = z.strictObject({
 
 const updateTopicBody = z
   .strictObject({
+    expectedVersion: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 1),
     name: topicName.optional(),
     description: topicDescription.nullable().optional(),
     parentTopicId,
   })
-  .refine((data) => Object.keys(data).length > 0, {
+  .refine((data) => Object.keys(data).some((key) => key !== "expectedVersion"), {
     message: "At least one field is required",
   });
 

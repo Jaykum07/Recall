@@ -126,12 +126,15 @@ export async function createTopicService(data, userId) {
 
 // GET ALL USER TOPICS
 export async function getTopicsService(userId) {
-  return Topic.find({ userId }).sort({ name: 1, _id: 1 }).lean();
+  const topics = await Topic.find({ userId }).sort({ name: 1, _id: 1 }).lean();
+  return topics.map((topic) => ({ ...topic, __v: topic.__v ?? 0 }));
 }
 
 // GET SINGLE TOPIC
 export async function getTopicService(id, userId) {
-  return requireOwnedTopic(id, userId);
+  const topic = await requireOwnedTopic(id, userId);
+  if (topic.__v === undefined) topic.__v = 0;
+  return topic;
 }
 
 // UPDATE TOPIC
@@ -139,6 +142,7 @@ export async function updateTopicService(id, data, userId) {
   try {
     return await withHierarchyTransaction(userId, async (session) => {
       const topic = await requireOwnedTopic(id, userId, session);
+      if ((topic.__v ?? 0) !== data.expectedVersion) throw createError("Topic version conflict", 409);
       const changes = {};
 
       if (Object.hasOwn(data, "name")) {
@@ -158,11 +162,11 @@ export async function updateTopicService(id, data, userId) {
       }
 
       const updatedTopic = await Topic.findOneAndUpdate(
-        { _id: id, userId },
-        { $set: changes },
+        { _id: id, userId, ...(data.expectedVersion === 0 ? { $or: [{ __v: 0 }, { __v: { $exists: false } }] } : { __v: data.expectedVersion }) },
+        { $set: changes, $inc: { __v: 1 } },
         { returnDocument: "after", runValidators: true, upsert: false, session },
       );
-      if (!updatedTopic) throw createError("Topic not found", 404);
+      if (!updatedTopic) throw createError("Topic version conflict", 409);
       return updatedTopic;
     });
   } catch (error) {

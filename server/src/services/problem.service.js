@@ -123,7 +123,7 @@ export const getProblemsService = async ({
     const totalPages = Math.ceil(totalProblems / limit);
 
     return {
-      problems,
+        problems: problems.map((problem) => ({ ...problem, __v: problem.__v ?? 0 })),
       pagination: {
         page,
         limit,
@@ -156,6 +156,7 @@ export const getProblemService = async (id, userId) => {
       throw error;
     }
 
+    if (problemData.__v === undefined) problemData.__v = 0;
     return problemData;
   } catch (err) {
     throw err;
@@ -192,10 +193,17 @@ export const updateProblemService = async (id, data, userId) => {
     }
 
     const update = async (session) => {
-      if (topicIds !== undefined) await assertOwnedTopicIds(topicIds, userId, session);
+      if (topicIds !== undefined) {
+        const existing = await Problem.findOne({ _id: id, userId }).select("__v").session(session).lean();
+        if (!existing) throw Object.assign(new Error("Problem not found"), { statusCode: 404 });
+        if ((existing.__v ?? 0) !== data.expectedVersion) {
+          throw Object.assign(new Error("Problem version conflict"), { statusCode: 409 });
+        }
+        await assertOwnedTopicIds(topicIds, userId, session);
+      }
       const problemData = await Problem.findOneAndUpdate(
-        { _id: id, userId },
-        { $set: updatedData },
+        { _id: id, userId, ...(data.expectedVersion === 0 ? { $or: [{ __v: 0 }, { __v: { $exists: false } }] } : { __v: data.expectedVersion }) },
+        { $set: updatedData, $inc: { __v: 1 } },
         {
           returnDocument: "after",
           runValidators: true,
@@ -204,6 +212,8 @@ export const updateProblemService = async (id, data, userId) => {
       );
 
       if (!problemData) {
+        const exists = await Problem.exists({ _id: id, userId }).session(session);
+        if (exists) throw Object.assign(new Error("Problem version conflict"), { statusCode: 409 });
         const error = new Error("Problem not found");
         error.statusCode = 404;
         throw error;

@@ -39,6 +39,8 @@ const publicMessages = {
   409: [
     "Revision scheduling conflict",
     "Revision state conflict",
+    "Problem version conflict",
+    "Topic version conflict",
     "Topic already exists at this level",
     "Topic has child Topics",
     "Topic is assigned to Problems",

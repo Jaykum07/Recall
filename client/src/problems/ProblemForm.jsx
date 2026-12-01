@@ -32,6 +32,8 @@ export function ProblemForm() {
   const topics = useTopics(accessToken, handleError)
   const [form, setForm] = useState(initial)
   const [problem, setProblem] = useState(null)
+  const [latest, setLatest] = useState(null)
+  const [conflicted, setConflicted] = useState(false)
   const [loading, setLoading] = useState(editing)
   const [loadError, setLoadError] = useState('')
   const [notFound, setNotFound] = useState(false)
@@ -56,9 +58,24 @@ export function ProblemForm() {
   }, [id, editing, accessToken, handleError, retry])
   useEffect(() => () => request.current?.abort(), [])
   function change(key, value) { setForm((current) => ({ ...current, [key]: value })); setErrors((current) => ({ ...current, [key]: '' })) }
+  async function reloadLatest() {
+    if (request.current) return
+    const controller = new AbortController()
+    request.current = controller
+    setSaving(true)
+    try {
+      const response = await getProblem(id, accessToken, controller.signal)
+      if (!controller.signal.aborted) setLatest(response.data)
+    } catch (error) {
+      if (!controller.signal.aborted) setFormError(`Could not load the latest problem. ${handleError(error)}`)
+    } finally {
+      if (request.current === controller) request.current = null
+      if (!controller.signal.aborted) setSaving(false)
+    }
+  }
   async function submit(event) {
     event.preventDefault()
-    if (request.current || topics.loading || topics.error) return
+    if (request.current || topics.loading || topics.error || conflicted) return
     const next = {}
     const tags = form.tags.trim() ? form.tags.split(',').map((tag) => tag.trim()) : []
     if (!editing) {
@@ -78,7 +95,7 @@ export function ProblemForm() {
     setFormError('')
     if (Object.keys(next).length) return
     const learning = Object.fromEntries(learningFields.map(([key]) => [key, form[key]]))
-    const body = editing ? { problemInfo: { topicIds: form.topicIds }, userLearningInfo: { ...learning, confidence: Number(form.confidence) } } : {
+    const body = editing ? { expectedVersion: problem.__v, problemInfo: { topicIds: form.topicIds }, userLearningInfo: { ...learning, confidence: Number(form.confidence) } } : {
       problemInfo: { problemName: form.problemName.trim(), problemUrl: form.problemUrl.trim(), description: form.description, platform: form.platform, difficulty: form.difficulty, tags: [...new Set(tags)], topicIds: form.topicIds },
       userLearningInfo: { firstSolvedAt: form.firstSolvedAt, lastSolvedAt: form.lastSolvedAt, ...learning },
     }
@@ -90,6 +107,17 @@ export function ProblemForm() {
       if (!controller.signal.aborted) navigate(`/problems/${response.data._id}`, { replace: true, state: { message: editing ? 'Problem updated.' : 'Problem created.' } })
     } catch (error) {
       if (!controller.signal.aborted) {
+        if (editing && error.status === 409) {
+          setConflicted(true)
+          setFormError('This problem changed in another session. Review the latest information before saving your draft.')
+          try {
+            const response = await getProblem(id, accessToken, controller.signal)
+            if (!controller.signal.aborted) setLatest(response.data)
+          } catch (refreshError) {
+            if (!controller.signal.aborted) setFormError(`Could not load the latest problem. ${handleError(refreshError)}`)
+          }
+          return
+        }
         const fieldErrors = {}
         if (Array.isArray(error.errors)) for (const detail of error.errors) {
           const key = detail.field?.split('.')[1]
@@ -113,7 +141,9 @@ export function ProblemForm() {
       {editing ? <section className="rounded-2xl border border-edge bg-white p-5 sm:p-6"><h2 className="font-semibold">Problem</h2><p className="mt-2 break-words text-muted">{problem?.problemInfo.problemName}</p><p className="mt-1 text-sm text-muted">Problem metadata and solved dates cannot be edited.</p></section> : <section className="space-y-4 rounded-2xl border border-edge bg-white p-5 sm:p-6"><h2 className="text-lg font-semibold">Problem details</h2>{field('problemName', 'Problem name', { maxLength: 100 })}{field('problemUrl', 'Problem URL', { type: 'url', maxLength: 2048 })}<div className="grid gap-4 sm:grid-cols-2">{[['platform', 'Platform', ['leetcode', 'gfg', 'codechef', 'codeforces', 'other']], ['difficulty', 'Difficulty', ['easy', 'medium', 'hard']]].map(([key, label, options]) => <div key={key}><label htmlFor={key} className="text-sm font-semibold">{label}</label><select id={key} className={inputClass} value={form[key]} onChange={(e) => change(key, e.target.value)} aria-invalid={Boolean(errors[key])} aria-describedby={errors[key] ? `${key}-error` : undefined}><option value="">Choose {label.toLowerCase()}</option>{options.map((option) => <option key={option} value={option}>{option}</option>)}</select>{errors[key] && <p id={`${key}-error`} className="mt-1 text-sm text-red-700">{errors[key]}</p>}</div>)}</div>{field('description', 'Description', { multiline: true })}{field('tags', 'Tags', { hint: 'Separate tags with commas. Tags are case-sensitive.' })}<div className="grid gap-4 sm:grid-cols-2">{field('firstSolvedAt', 'First solved', { type: 'date', hint: 'Calendar dates are stored at midnight UTC.' })}{field('lastSolvedAt', 'Last solved', { type: 'date' })}</div></section>}
       <section className="space-y-4 rounded-2xl border border-edge bg-white p-5 sm:p-6"><h2 className="text-lg font-semibold">Learning details</h2>{editing && field('confidence', 'Confidence (0–5)', { type: 'number', hint: 'Use a number between 0 and 5.' })}{learningFields.map(([key, label]) => <div key={key}>{field(key, label, { multiline: true, maxLength: 1000 })}</div>)}</section>
       <section className="rounded-2xl border border-edge bg-white p-5 sm:p-6">{topics.loading ? <p role="status" className="text-muted">Loading topics…</p> : topics.error ? <p role="alert" className="text-red-700">Topics could not be loaded. <button type="button" className="underline" onClick={topics.retryTopics}>Try again</button></p> : <TopicSelector topics={topics.topics} value={form.topicIds} onChange={(value) => change('topicIds', value)} disabled={saving} />}{errors.topicIds && <p role="alert" className="mt-2 text-sm text-red-700">{errors.topicIds}</p>}</section>
-      <div role="alert" className="text-sm text-red-700">{formError || (Object.values(errors).some(Boolean) ? 'Please check the highlighted fields.' : '')}</div><div className="flex flex-wrap gap-3"><button className={buttonClass} disabled={saving || topics.loading || Boolean(topics.error)}>{saving ? 'Saving…' : editing ? 'Save changes' : 'Create problem'}</button><Link className={secondaryClass} to={editing ? `/problems/${id}` : '/problems'}>Cancel</Link></div>
+      {conflicted && latest && <section className="rounded-2xl border border-edge bg-white p-5"><h2 className="font-semibold">Latest saved learning details</h2><p>Confidence: {latest.userLearningInfo.confidence}</p>{learningFields.map(([key, label]) => <p key={key} className="whitespace-pre-wrap break-words"><strong>{label}:</strong> {latest.userLearningInfo[key] || '—'}</p>)}<p className="break-words">Topics: {(latest.problemInfo.topicIds ?? []).map((topicId) => topics.topics.find((topic) => topic._id === topicId)?.name ?? `Unavailable (${topicId})`).join(', ') || 'None'}</p><button type="button" className={`${secondaryClass} mt-3`} onClick={() => { setProblem(latest); setLatest(null); setConflicted(false); setFormError('Review your draft before saving.') }}>I reviewed the latest information</button></section>}
+      {conflicted && !latest && <button type="button" className={secondaryClass} disabled={saving} onClick={reloadLatest}>Reload latest problem</button>}
+      <div role="alert" className="text-sm text-red-700">{formError || (Object.values(errors).some(Boolean) ? 'Please check the highlighted fields.' : '')}</div><div className="flex flex-wrap gap-3"><button className={buttonClass} disabled={saving || conflicted || topics.loading || Boolean(topics.error)}>{saving ? 'Saving…' : editing ? 'Save changes' : 'Create problem'}</button><Link className={secondaryClass} to={editing ? `/problems/${id}` : '/problems'}>Cancel</Link></div>
     </form>}
   </>
 }

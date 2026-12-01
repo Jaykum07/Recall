@@ -134,10 +134,11 @@ test("update accepts partial changes and parentTopicId null", () => {
     { parentTopicId: id },
     { name: "Arrays", description: "Fundamentals", parentTopicId: id },
   ]) {
-    const { req, error } = invoke(validateUpdateTopic, { body });
+    const versionedBody = { ...body, expectedVersion: 0 };
+    const { req, error } = invoke(validateUpdateTopic, { body: versionedBody });
 
     assert.equal(error, undefined);
-    assert.deepEqual(req.validatedBody, body);
+    assert.deepEqual(req.validatedBody, versionedBody);
   }
 });
 
@@ -160,7 +161,7 @@ test("update rejects unknown and client-controlled fields", () => {
     "updatedAt", "unknown",
   ]) {
     const { error } = invoke(validateUpdateTopic, {
-      body: { name: "Arrays", [field]: "private-value" },
+      body: { name: "Arrays", expectedVersion: 0, [field]: "private-value" },
     });
 
     assert.ok(error);

@@ -11,6 +11,9 @@ export function TopicDialog({ action, topic, topics, paths, accessToken, handleE
   const [loadError, setLoadError] = useState('')
   const [error, setError] = useState('')
   const [stale, setStale] = useState(false)
+  const [version, setVersion] = useState(null)
+  const [latest, setLatest] = useState(null)
+  const [conflicted, setConflicted] = useState(false)
   const [errors, setErrors] = useState({})
   const [retry, setRetry] = useState(0)
   const [form, setForm] = useState({ name: '', description: '', parentTopicId: '' })
@@ -28,6 +31,7 @@ export function TopicDialog({ action, topic, topics, paths, accessToken, handleE
     getTopic(topic._id, accessToken, controller.signal).then(({ data }) => {
       if (controller.signal.aborted) return
       setForm({ name: data.name, description: data.description ?? '', parentTopicId: data.parentTopicId ?? '' })
+      setVersion(data.__v)
       setLoading(false)
       setLoadError('')
     }).catch((err) => {
@@ -42,9 +46,25 @@ export function TopicDialog({ action, topic, topics, paths, accessToken, handleE
     if (!saving) onClose()
   }
 
+  async function reloadLatest() {
+    if (request.current) return
+    const controller = new AbortController()
+    request.current = controller
+    setSaving(true)
+    try {
+      const response = await getTopic(topic._id, accessToken, controller.signal)
+      if (!controller.signal.aborted) setLatest(response.data)
+    } catch (err) {
+      if (!controller.signal.aborted) setError(`Could not load the latest topic. ${handleError(err)}`)
+    } finally {
+      if (request.current === controller) request.current = null
+      if (!controller.signal.aborted) setSaving(false)
+    }
+  }
+
   async function submit(event) {
     event.preventDefault()
-    if (request.current || loading || loadError) return
+    if (request.current || loading || loadError || conflicted) return
     const fieldErrors = {}
     const name = form.name.trim()
     const description = form.description.trim()
@@ -64,11 +84,22 @@ export function TopicDialog({ action, topic, topics, paths, accessToken, handleE
     try {
       const body = { name, description: description || null, parentTopicId: form.parentTopicId || null }
       if (action === 'create') await createTopic(body, accessToken, controller.signal)
-      else if (action === 'edit') await updateTopic(topic._id, body, accessToken, controller.signal)
+      else if (action === 'edit') await updateTopic(topic._id, { ...body, expectedVersion: version }, accessToken, controller.signal)
       else await deleteTopic(topic._id, accessToken, controller.signal)
       if (!controller.signal.aborted) onSaved(action)
     } catch (err) {
       if (!controller.signal.aborted) {
+        if (action === 'edit' && err.status === 409 && err.message === 'Topic version conflict') {
+          setConflicted(true)
+          setError('This topic changed in another session. Review the latest information before saving your draft.')
+          try {
+            const response = await getTopic(topic._id, accessToken, controller.signal)
+            if (!controller.signal.aborted) setLatest(response.data)
+          } catch (refreshError) {
+            if (!controller.signal.aborted) setError(`Could not load the latest topic. ${handleError(refreshError)}`)
+          }
+          return
+        }
         const fields = {}
         if (Array.isArray(err.errors)) {
           for (const item of err.errors) if (['name', 'description', 'parentTopicId'].includes(item.field)) fields[item.field] = item.message
@@ -94,9 +125,11 @@ export function TopicDialog({ action, topic, topics, paths, accessToken, handleE
         <div><label htmlFor="topic-parent" className="text-sm font-semibold">Parent topic</label><select id="topic-parent" className={inputClass} value={form.parentTopicId} onChange={(event) => setForm({ ...form, parentTopicId: event.target.value })} aria-invalid={Boolean(errors.parentTopicId)} aria-describedby={errors.parentTopicId ? 'topic-parent-error' : undefined}><option value="">No parent (root topic)</option>{form.parentTopicId && (!topics.some((item) => item._id === form.parentTopicId) || excluded.has(form.parentTopicId)) && <option value={form.parentTopicId}>Unavailable parent — choose another</option>}{topics.filter((item) => !excluded.has(item._id)).map((item) => <option key={item._id} value={item._id}>{paths.get(item._id)}</option>)}</select>{errors.parentTopicId && <p id="topic-parent-error" className="mt-1 text-sm text-red-700">{errors.parentTopicId}</p>}</div>
       </div>}
       {error && <p role="alert" className="mt-4 text-sm text-red-700">{error}</p>}
+      {conflicted && latest && <section className="mt-4 rounded-xl border border-edge p-4"><h3 className="font-semibold">Latest saved topic</h3><p className="break-words">{latest.name}</p><p className="whitespace-pre-wrap break-words">{latest.description || 'No description'}</p><p className="break-words">Parent: {paths.get(latest.parentTopicId) ?? (latest.parentTopicId ? 'Unavailable' : 'Root')}</p><button type="button" className={`${secondaryClass} mt-3`} onClick={() => { setVersion(latest.__v); setLatest(null); setConflicted(false); setError('Review your draft before saving.'); onRefresh() }}>I reviewed the latest information</button></section>}
+      {conflicted && !latest && <button type="button" className={`${secondaryClass} mt-3`} disabled={saving} onClick={reloadLatest}>Reload latest topic</button>}
       {stale && <><p className="mt-2 text-sm text-muted">The hierarchy may have changed. <button type="button" disabled={refreshing} className="font-semibold text-accent underline disabled:opacity-50" onClick={onRefresh}>{refreshing ? 'Refreshing…' : 'Refresh topics'}</button></p>{refreshError && <p role="alert" className="mt-2 text-sm text-red-700">{refreshError}</p>}</>}
       {Object.keys(errors).length > 0 && <p role="alert" className="mt-4 text-sm text-red-700">Please check the highlighted fields.</p>}
-      <div className="mt-6 flex flex-wrap justify-end gap-3"><button type="button" disabled={saving} className={secondaryClass} onClick={close}>Cancel</button><button type="submit" disabled={saving} className={buttonClass}>{saving ? 'Saving…' : action === 'delete' ? 'Delete topic' : action === 'edit' ? 'Save changes' : 'Create topic'}</button></div>
+      <div className="mt-6 flex flex-wrap justify-end gap-3"><button type="button" disabled={saving} className={secondaryClass} onClick={close}>Cancel</button><button type="submit" disabled={saving || conflicted} className={buttonClass}>{saving ? 'Saving…' : action === 'delete' ? 'Delete topic' : action === 'edit' ? 'Save changes' : 'Create topic'}</button></div>
     </form>}
     {(loading || loadError) && <button type="button" className={`${secondaryClass} mt-5`} onClick={close}>Cancel</button>}
   </dialog>
