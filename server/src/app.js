@@ -17,6 +17,11 @@ const logger = (req, res, next) => {
 };
 
 app.use("/api", createApiCors(process.env.CORS_ALLOWED_ORIGINS));
+// Protect authentication results, including parser, validation, and rate-limit errors.
+app.post(["/api/auth/login", "/api/auth/verification/verify"], (req, res, next) => {
+  res.set("Cache-Control", "no-store");
+  next();
+});
 app.use(express.json());
 
 app.use(logger);

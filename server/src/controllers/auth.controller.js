@@ -7,7 +7,6 @@ export const verifyOtpController = async (req, res, next) => {
   try {
     const registrationProof = await verifyRegistrationOtp(req.validatedBody);
     if (!registrationProof) return sendInvalidVerification(res);
-    res.set("Cache-Control", "no-store");
     return res.status(200).json({
       success: true,
       message: "Email verified",

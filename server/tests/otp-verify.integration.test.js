@@ -74,7 +74,9 @@ test("OTP verification enforces expiry, attempts, and generation races", {
     for (const secret of [code, stored.otpDigest, stored.challengeId, settings.EMAIL_PROVIDER_API_KEY]) {
       assert.ok(!JSON.stringify(res.body).includes(secret));
     }
-    assert.deepEqual((await verify({ email, code }).expect(400)).body, invalid);
+    const rejected = await verify({ email, code }).expect(400);
+    assert.equal(rejected.headers["cache-control"], "no-store");
+    assert.deepEqual(rejected.body, invalid);
   });
 
   await t.test("wrong attempts exhaust exactly at five and block a correct code", async () => {

@@ -43,6 +43,7 @@ test("login normalizes email, explicitly retrieves the hash, and returns only sa
   const compare = t.mock.method(bcrypt, "compare");
   const res = await request(app).post("/api/auth/login").send(validInput);
   assert.equal(res.status, 200);
+  assert.equal(res.headers["cache-control"], "no-store");
   assert.deepEqual(res.body, {
     success: true, message: "Login successful",
     data: {
@@ -66,11 +67,22 @@ test("login normalizes email, explicitly retrieves the hash, and returns only sa
 
 const invalidCredentials = { success: false, message: "Invalid email or password", errors: null };
 
+test("verification errors are not cached and unrelated health responses are unchanged", async () => {
+  const verification = await request(app).post("/api/auth/verification/verify").send({});
+  assert.equal(verification.status, 400);
+  assert.equal(verification.headers["cache-control"], "no-store");
+  assert.equal(verification.body.message, "Validation failed");
+  const health = await request(app).get("/api/health");
+  assert.equal(health.status, 200);
+  assert.equal(health.headers["cache-control"], undefined);
+});
+
 test("incorrect password returns a generic 401", async (t) => {
   mockLookup(t, user);
   const sign = t.mock.method(jwt, "sign");
   const res = await request(app).post("/api/auth/login").send({ ...validInput, password: "incorrect-password" });
   assert.equal(res.status, 401);
+  assert.equal(res.headers["cache-control"], "no-store");
   assert.deepEqual(res.body, invalidCredentials);
   assert.equal(sign.mock.callCount(), 0);
 });
@@ -102,6 +114,7 @@ test("invalid login input is rejected before any database query", async (t) => {
   for (const input of invalidInputs) {
     const res = await request(app).post("/api/auth/login").send(input);
     assert.equal(res.status, 400);
+    assert.equal(res.headers["cache-control"], "no-store");
     assert.equal(res.body.message, "Validation failed");
     assert.ok(Array.isArray(res.body.errors));
     assert.ok(!JSON.stringify(res.body).includes(password));
@@ -113,6 +126,7 @@ test("login database failures do not disclose internal details", async (t) => {
   t.mock.method(User, "findOne", () => { throw new Error("private database details"); });
   const res = await request(app).post("/api/auth/login").send(validInput);
   assert.equal(res.status, 500);
+  assert.equal(res.headers["cache-control"], "no-store");
   assert.deepEqual(res.body, { success: false, message: "Internal Server Error", errors: null });
 });
 
@@ -148,6 +162,7 @@ test("malformed login JSON does not disclose credential fragments", async () => 
   const res = await request(app).post("/api/auth/login")
     .set("Content-Type", "application/json").send('{"password":"example-only-private-input",');
   assert.equal(res.status, 400);
+  assert.equal(res.headers["cache-control"], "no-store");
   assert.deepEqual(res.body, { success: false, message: "Invalid JSON body", errors: null });
 });
 
@@ -157,6 +172,7 @@ test("login attempts have a separate rate limit", async () => {
   }
   const res = await request(app).post("/api/auth/login").send({});
   assert.equal(res.status, 429);
+  assert.equal(res.headers["cache-control"], "no-store");
   assert.deepEqual(res.body, { success: false, message: "Too many login attempts. Please try again later.", errors: null });
   assert.ok(res.headers["retry-after"]);
   assert.ok(res.headers["ratelimit"]);
