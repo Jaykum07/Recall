@@ -76,7 +76,8 @@ export function RevisionDialog({ action, revision, problemId, accessToken, handl
       if (!controller.signal.aborted) onSaved(action)
     } catch (err) {
       if (!controller.signal.aborted) {
-        if (err.status === 409) onConflict(action)
+        if (err.isTimeout || err.status === null) onConflict(action, true)
+        else if (err.status === 409) onConflict(action)
         else if (err.status === 400 && Array.isArray(err.errors)) {
           const detail = err.errors.find((item) => ['scheduledFor', 'confidence'].includes(item.field))
           if (detail) setFieldError(detail.message)

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { createProblem, getProblem, updateProblem } from './problems-api'
+import { createProblem, getProblem, listProblems, updateProblem } from './problems-api'
 import { buttonClass, secondaryClass, inputClass, useProblemAuth, useTopics, TopicSelector } from './shared'
 
 const initial = { problemName: '', problemUrl: '', description: '', platform: '', difficulty: '', tags: '', topicIds: [], firstSolvedAt: '', lastSolvedAt: '', confidence: 3, whatILearned: '', whatIStruggledWith: '', mistake: '' }
@@ -34,6 +34,8 @@ export function ProblemForm() {
   const [problem, setProblem] = useState(null)
   const [latest, setLatest] = useState(null)
   const [conflicted, setConflicted] = useState(false)
+  const [creationUncertain, setCreationUncertain] = useState(false)
+  const [matches, setMatches] = useState(null)
   const [loading, setLoading] = useState(editing)
   const [loadError, setLoadError] = useState('')
   const [notFound, setNotFound] = useState(false)
@@ -73,9 +75,22 @@ export function ProblemForm() {
       if (!controller.signal.aborted) setSaving(false)
     }
   }
+  async function checkCreation(signal) {
+    const response = await listProblems({ search: form.problemName.trim(), limit: 100 }, accessToken, signal)
+    if (!signal.aborted) setMatches(response.data.problems.filter((item) => item.problemInfo.problemName.toLowerCase() === form.problemName.trim().toLowerCase()))
+  }
+  async function retryCreationCheck() {
+    if (request.current) return
+    const controller = new AbortController()
+    request.current = controller
+    setSaving(true)
+    try { await checkCreation(controller.signal) }
+    catch (error) { if (!controller.signal.aborted) setFormError(`Could not check the problem list. ${handleError(error)}`) }
+    finally { if (request.current === controller) request.current = null; if (!controller.signal.aborted) setSaving(false) }
+  }
   async function submit(event) {
     event.preventDefault()
-    if (request.current || topics.loading || topics.error || conflicted) return
+    if (request.current || topics.loading || topics.error || conflicted || creationUncertain) return
     const next = {}
     const tags = form.tags.trim() ? form.tags.split(',').map((tag) => tag.trim()) : []
     if (!editing) {
@@ -107,15 +122,23 @@ export function ProblemForm() {
       if (!controller.signal.aborted) navigate(`/problems/${response.data._id}`, { replace: true, state: { message: editing ? 'Problem updated.' : 'Problem created.' } })
     } catch (error) {
       if (!controller.signal.aborted) {
-        if (editing && error.status === 409) {
+        if (editing && (error.status === 409 || error.isTimeout || error.status === null)) {
           setConflicted(true)
-          setFormError('This problem changed in another session. Review the latest information before saving your draft.')
+          setFormError(error.status === 409 ? 'This problem changed in another session. Review the latest information before saving your draft.' : 'The server outcome is unknown. Review the latest problem before saving your draft again.')
           try {
             const response = await getProblem(id, accessToken, controller.signal)
             if (!controller.signal.aborted) setLatest(response.data)
           } catch (refreshError) {
             if (!controller.signal.aborted) setFormError(`Could not load the latest problem. ${handleError(refreshError)}`)
           }
+          return
+        }
+        if (!editing && (error.isTimeout || error.status === null)) {
+          setCreationUncertain(true)
+          setMatches(null)
+          setFormError('The server outcome is unknown. Check for an existing problem before deciding whether to submit again.')
+          try { await checkCreation(controller.signal) }
+          catch (refreshError) { if (!controller.signal.aborted) setFormError(`The outcome is unknown and the problem list could not be checked. ${handleError(refreshError)}`) }
           return
         }
         const fieldErrors = {}
@@ -143,7 +166,8 @@ export function ProblemForm() {
       <section className="rounded-2xl border border-edge bg-white p-5 sm:p-6">{topics.loading ? <p role="status" className="text-muted">Loading topics…</p> : topics.error ? <p role="alert" className="text-red-700">Topics could not be loaded. <button type="button" className="underline" onClick={topics.retryTopics}>Try again</button></p> : <TopicSelector topics={topics.topics} value={form.topicIds} onChange={(value) => change('topicIds', value)} disabled={saving} />}{errors.topicIds && <p role="alert" className="mt-2 text-sm text-red-700">{errors.topicIds}</p>}</section>
       {conflicted && latest && <section className="rounded-2xl border border-edge bg-white p-5"><h2 className="font-semibold">Latest saved learning details</h2><p>Confidence: {latest.userLearningInfo.confidence}</p>{learningFields.map(([key, label]) => <p key={key} className="whitespace-pre-wrap break-words"><strong>{label}:</strong> {latest.userLearningInfo[key] || '—'}</p>)}<p className="break-words">Topics: {(latest.problemInfo.topicIds ?? []).map((topicId) => topics.topics.find((topic) => topic._id === topicId)?.name ?? `Unavailable (${topicId})`).join(', ') || 'None'}</p><button type="button" className={`${secondaryClass} mt-3`} onClick={() => { setProblem(latest); setLatest(null); setConflicted(false); setFormError('Review your draft before saving.') }}>I reviewed the latest information</button></section>}
       {conflicted && !latest && <button type="button" className={secondaryClass} disabled={saving} onClick={reloadLatest}>Reload latest problem</button>}
-      <div role="alert" className="text-sm text-red-700">{formError || (Object.values(errors).some(Boolean) ? 'Please check the highlighted fields.' : '')}</div><div className="flex flex-wrap gap-3"><button className={buttonClass} disabled={saving || conflicted || topics.loading || Boolean(topics.error)}>{saving ? 'Saving…' : editing ? 'Save changes' : 'Create problem'}</button><Link className={secondaryClass} to={editing ? `/problems/${id}` : '/problems'}>Cancel</Link></div>
+      {creationUncertain && <section className="rounded-2xl border border-edge bg-white p-5"><h2 className="font-semibold">Check existing problems</h2>{matches ? <><p className="mt-2 text-sm">Review matching names. The request could still finish later, and search results are limited to 100 records.</p><ul>{matches.map((item) => <li key={item._id}><Link className="text-accent underline" to={`/problems/${item._id}`}>{item.problemInfo.problemName}</Link></li>)}</ul><Link className="text-accent underline" to="/problems">Review the full problem list</Link><button type="button" className={`${secondaryClass} mt-3`} onClick={() => { setCreationUncertain(false); setFormError('Review your draft before submitting again.') }}>I reviewed the list</button></> : <button type="button" className={`${secondaryClass} mt-3`} disabled={saving} onClick={retryCreationCheck}>Check problem list</button>}</section>}
+      <div role="alert" className="text-sm text-red-700">{formError || (Object.values(errors).some(Boolean) ? 'Please check the highlighted fields.' : '')}</div><div className="flex flex-wrap gap-3"><button className={buttonClass} disabled={saving || conflicted || creationUncertain || topics.loading || Boolean(topics.error)}>{saving ? 'Saving…' : editing ? 'Save changes' : 'Create problem'}</button><Link className={secondaryClass} to={editing ? `/problems/${id}` : '/problems'}>Cancel</Link></div>
     </form>}
   </>
 }

@@ -20,6 +20,7 @@ export function useProblemAuth() {
       return 'Your session expired. Please log in again.'
     }
     if (error?.status === 404) return 'This item could not be found.'
+    if (error?.isTimeout) return 'The request timed out. Please try again.'
     if (error?.status === null) return 'Unable to connect. Check your connection and try again.'
     return error?.status && error.status < 500 ? error.message : 'Something went wrong. Please try again.'
   }, [signOut, navigate, location.pathname, location.search])

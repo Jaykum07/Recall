@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { buttonClass, inputClass, secondaryClass } from '../problems/shared'
-import { createTopic, deleteTopic, getTopic, updateTopic } from './topics-api'
+import { createTopic, deleteTopic, getTopic, listTopics, updateTopic } from './topics-api'
 import { descendantIds } from './topic-tree'
 
 export function TopicDialog({ action, topic, topics, paths, accessToken, handleError, onClose, onSaved, onRefresh, refreshing, refreshError }) {
@@ -14,6 +14,8 @@ export function TopicDialog({ action, topic, topics, paths, accessToken, handleE
   const [version, setVersion] = useState(null)
   const [latest, setLatest] = useState(null)
   const [conflicted, setConflicted] = useState(false)
+  const [uncertain, setUncertain] = useState(false)
+  const [checked, setChecked] = useState(null)
   const [errors, setErrors] = useState({})
   const [retry, setRetry] = useState(0)
   const [form, setForm] = useState({ name: '', description: '', parentTopicId: '' })
@@ -62,9 +64,33 @@ export function TopicDialog({ action, topic, topics, paths, accessToken, handleE
     }
   }
 
+  async function checkOutcome(signal) {
+    if (action === 'create') {
+      const response = await listTopics(accessToken, signal)
+      if (!signal.aborted) setChecked(response.data.filter((item) => item.name.toLowerCase() === form.name.trim().toLowerCase()))
+    } else {
+      try {
+        const response = await getTopic(topic._id, accessToken, signal)
+        if (!signal.aborted) setChecked(response.data)
+      } catch (err) {
+        if (err.status === 404 && !signal.aborted) setChecked(false)
+        else throw err
+      }
+    }
+  }
+  async function retryCheck() {
+    if (request.current) return
+    const controller = new AbortController()
+    request.current = controller
+    setSaving(true)
+    try { await checkOutcome(controller.signal) }
+    catch (err) { if (!controller.signal.aborted) setError(`Could not check the latest topics. ${handleError(err)}`) }
+    finally { if (request.current === controller) request.current = null; if (!controller.signal.aborted) setSaving(false) }
+  }
+
   async function submit(event) {
     event.preventDefault()
-    if (request.current || loading || loadError || conflicted) return
+    if (request.current || loading || loadError || conflicted || uncertain) return
     const fieldErrors = {}
     const name = form.name.trim()
     const description = form.description.trim()
@@ -89,15 +115,23 @@ export function TopicDialog({ action, topic, topics, paths, accessToken, handleE
       if (!controller.signal.aborted) onSaved(action)
     } catch (err) {
       if (!controller.signal.aborted) {
-        if (action === 'edit' && err.status === 409 && err.message === 'Topic version conflict') {
+        if (action === 'edit' && ((err.status === 409 && err.message === 'Topic version conflict') || err.isTimeout || err.status === null)) {
           setConflicted(true)
-          setError('This topic changed in another session. Review the latest information before saving your draft.')
+          setError(err.status === 409 ? 'This topic changed in another session. Review the latest information before saving your draft.' : 'The server outcome is unknown. Review the latest topic before saving your draft again.')
           try {
             const response = await getTopic(topic._id, accessToken, controller.signal)
             if (!controller.signal.aborted) setLatest(response.data)
           } catch (refreshError) {
             if (!controller.signal.aborted) setError(`Could not load the latest topic. ${handleError(refreshError)}`)
           }
+          return
+        }
+        if (err.isTimeout || err.status === null) {
+          setUncertain(true)
+          setChecked(null)
+          setError('The server outcome is unknown. Check the latest topics before deciding whether to try again.')
+          try { await checkOutcome(controller.signal) }
+          catch (refreshError) { if (!controller.signal.aborted) setError(`The outcome is unknown and topics could not be checked. ${handleError(refreshError)}`) }
           return
         }
         const fields = {}
@@ -127,9 +161,10 @@ export function TopicDialog({ action, topic, topics, paths, accessToken, handleE
       {error && <p role="alert" className="mt-4 text-sm text-red-700">{error}</p>}
       {conflicted && latest && <section className="mt-4 rounded-xl border border-edge p-4"><h3 className="font-semibold">Latest saved topic</h3><p className="break-words">{latest.name}</p><p className="whitespace-pre-wrap break-words">{latest.description || 'No description'}</p><p className="break-words">Parent: {paths.get(latest.parentTopicId) ?? (latest.parentTopicId ? 'Unavailable' : 'Root')}</p><button type="button" className={`${secondaryClass} mt-3`} onClick={() => { setVersion(latest.__v); setLatest(null); setConflicted(false); setError('Review your draft before saving.'); onRefresh() }}>I reviewed the latest information</button></section>}
       {conflicted && !latest && <button type="button" className={`${secondaryClass} mt-3`} disabled={saving} onClick={reloadLatest}>Reload latest topic</button>}
+      {uncertain && <section className="mt-4 rounded-xl border border-edge p-4"><h3 className="font-semibold">Check the latest topics</h3>{checked === null ? <button type="button" className={`${secondaryClass} mt-3`} disabled={saving} onClick={retryCheck}>Check again</button> : <><p className="mt-2 text-sm">{action === 'create' ? 'Review matching names and the topic list. The original request could still finish later.' : checked ? 'The topic is still available. The original request could still finish later.' : 'The topic is no longer available. Close this dialog to refresh the list.'}</p>{Array.isArray(checked) && <ul>{checked.map((item) => <li key={item._id}>{item.name} — {paths.get(item.parentTopicId) ?? (item.parentTopicId ? 'Parent unavailable' : 'Root')}</li>)}</ul>}{checked !== false && <button type="button" className={`${secondaryClass} mt-3`} onClick={() => { setUncertain(false); setError('Review the latest information before trying again.'); onRefresh() }}>I reviewed the latest topics</button>}</>}</section>}
       {stale && <><p className="mt-2 text-sm text-muted">The hierarchy may have changed. <button type="button" disabled={refreshing} className="font-semibold text-accent underline disabled:opacity-50" onClick={onRefresh}>{refreshing ? 'Refreshing…' : 'Refresh topics'}</button></p>{refreshError && <p role="alert" className="mt-2 text-sm text-red-700">{refreshError}</p>}</>}
       {Object.keys(errors).length > 0 && <p role="alert" className="mt-4 text-sm text-red-700">Please check the highlighted fields.</p>}
-      <div className="mt-6 flex flex-wrap justify-end gap-3"><button type="button" disabled={saving} className={secondaryClass} onClick={close}>Cancel</button><button type="submit" disabled={saving || conflicted} className={buttonClass}>{saving ? 'Saving…' : action === 'delete' ? 'Delete topic' : action === 'edit' ? 'Save changes' : 'Create topic'}</button></div>
+      <div className="mt-6 flex flex-wrap justify-end gap-3"><button type="button" disabled={saving} className={secondaryClass} onClick={() => { if (uncertain) onRefresh(); close() }}>Cancel</button><button type="submit" disabled={saving || conflicted || uncertain} className={buttonClass}>{saving ? 'Saving…' : action === 'delete' ? 'Delete topic' : action === 'edit' ? 'Save changes' : 'Create topic'}</button></div>
     </form>}
     {(loading || loadError) && <button type="button" className={`${secondaryClass} mt-5`} onClick={close}>Cancel</button>}
   </dialog>

@@ -76,9 +76,9 @@ export function RevisionsPage() {
     setNotice(`Revision ${action === 'complete' ? 'completed' : action === 'skip' ? 'skipped' : 'rescheduled'}.`)
     refresh()
   }
-  function conflict() {
+  function conflict(action, uncertain = false) {
     close()
-    setNotice('This revision changed. Review the latest queue before choosing an action again.')
+    setNotice(uncertain ? 'The server outcome is unknown. Review the refreshed queue and problem history before choosing an action again.' : 'This revision changed. Review the latest queue before choosing an action again.')
     refresh()
   }
 

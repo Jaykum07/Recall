@@ -103,7 +103,7 @@ export function LoginPage() {
         setFormError(error.message);
       } else if (error instanceof ApiError && error.status === null) {
         setFormError(
-          "Unable to connect to the server. Check your connection and try again."
+          "The login response was not received. Please try logging in again."
         );
       } else {
         setFormError("Something went wrong. Please try again later.");
