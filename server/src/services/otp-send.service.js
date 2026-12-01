@@ -11,7 +11,6 @@ export const sendRegistrationVerification = async (email, { sendEmail = sendRegi
   const otp = generateOtp();
   const challengeId = randomBytes(32).toString("hex");
   const otpDigest = hashOtp({ otp, email, challengeId, secret: otpHmacSecret });
-  await OtpChallenge.init();
 
   let result;
   try {

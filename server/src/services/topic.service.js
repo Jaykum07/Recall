@@ -79,7 +79,6 @@ async function ensureResultingHierarchyAcyclic(topicId, parentTopicId, userId, s
 }
 
 export async function withHierarchyTransaction(userId, operation) {
-  await Topic.init();
   const session = await mongoose.startSession();
   try {
     return await session.withTransaction(async () => {

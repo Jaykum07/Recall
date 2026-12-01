@@ -36,7 +36,6 @@ export async function createRevisionService(
 ) {
   await requireOwnedProblem(problemId, userId);
   await validateScheduledDay(problemId, userId, scheduledFor);
-  await Revision.init();
   const latest = await Revision.findOne({ problemId, userId })
     .sort({ revisionNumber: -1 })
     .select("revisionNumber")

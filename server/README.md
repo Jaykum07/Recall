@@ -208,9 +208,8 @@ timestamps and Mongoose's version key. The model also represents skipped and
 completed history. Only completed records have a completion instant and numeric
 confidence from 0 through 5. These fields belong to the Revision.
 
-Scheduling waits for model initialization. On the new revisions collection,
-Mongoose installs the state validator and creates indexes for unique numbers,
-one pending row per Problem, and owner/status/date ordering. The service uses
+The deployment provisioning command installs the state validator and indexes for
+unique numbers, one pending row per Problem, and owner/status/date ordering. The service uses
 the highest stored number plus one. The database arbitrates simultaneous writes.
 History checks both owner IDs and requires a live parent. Deleting a Problem
 retains its revision rows. See the [requests, responses and errors](../docs/api.md#schedule-a-revision).
@@ -269,7 +268,7 @@ fallback behavior, parser statuses, and invalid CREATE requests without writes.
 
 ## Run the server
 
-From the project root:
+Before starting the server, provision the database as described below. From the project root:
 
 ```sh
 npm run server
@@ -281,30 +280,43 @@ To run without automatic restarts:
 npm start --prefix server
 ```
 
-Before starting a new deployment, provision the shared authentication rate-limit
-indexes using a deployment identity with permission to create the collection and
-indexes. Configure that process to connect to the same database as the backend:
+Before a new deployment or schema change, stop all application writers, back up
+the database, and run the complete provisioning command with a deployment identity
+against the same database as the backend:
 
 ```sh
-npm run provision:rate-limits --prefix server
+npm run provision:database --prefix server
 ```
 
-The command is repeatable and verifies the resulting indexes. Run it before
-starting or rolling out application instances; it is not run automatically.
-MongoDB creates the unique `_id_` index for counter keys. The required cleanup
-index is `{ resetTime: 1 }` with `expireAfterSeconds: 0`. The runtime identity
-needs `listIndexes` and permission to read, insert, update, and delete documents
-in `auth_rate_limits`. It does not need index-management permission for the
-rate-limit store. Other application collections may have additional permissions.
+The repeatable command creates missing collections and indexes, installs a missing
+OTP or Revision validator after checking existing documents, and verifies the
+result. It rejects incompatible validators or indexes and unexpected TTL indexes.
+It never drops indexes or replaces a nonempty incompatible validator. It may
+create earlier missing objects before reporting a later problem, so inspect the
+reported collection and index, preserve or repair the existing data and metadata
+through a reviewed migration, and rerun it. No migration runs at startup.
 
-Each server verifies the indexes before listening. A missing, incompatible, or
-unreadable index prevents startup. On database disconnection, cached readiness is
-invalidated; after reconnection the server rechecks index metadata without DDL.
-Rate-limited requests fail closed until that check succeeds. If verification
-fails, correct the deployment issue and restart the instance or reconnect to
-trigger another check. Cached readiness does not detect arbitrary external index
-changes while a connection stays active; coordinate index changes with all
-application instances and restart them after provisioning.
+The deployment identity needs `listCollections`, `listIndexes`, `find`,
+`createCollection`, `createIndex`, and `collMod` privileges for the database.
+The runtime identity needs `listCollections` and `listIndexes` for readiness,
+and the document read, insert, update, and delete privileges required by the
+application and its transactions. It does not need collection or index creation
+or `collMod` privileges. Test the selected role against the deployment topology.
+
+Each server checks all collections, required indexes and validators before
+listening. Disconnecting invalidates readiness; reconnection rechecks metadata
+without DDL. API requests other than health return 503 until verification
+succeeds. If verification fails, fix the reported deployment issue and restart or
+reconnect to trigger a new check. Cached readiness cannot detect arbitrary schema
+changes on an active connection. Coordinate schema changes across all instances
+and reverify before resuming traffic.
+
+The inventory consists of `users` (unique email), `problems` (userId), `topics`
+(unique userId/parentTopicId/normalizedName), `revisions` (unique problemId and
+revisionNumber, one pending revision per problem, user/status/date queue, and
+state validator), `otpchallenges` (unique email, cleanupAt TTL, and cleanup
+validator), and `auth_rate_limits` (resetTime TTL). Every collection has the
+MongoDB `_id_` index. Both TTL indexes use `expireAfterSeconds: 0`.
 
 Login and registration each allow 20 requests per IP per 15 minutes. Their
 separate counters use the existing MongoDB connection and are shared across

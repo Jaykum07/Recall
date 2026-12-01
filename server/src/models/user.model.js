@@ -22,6 +22,8 @@ const userSchema = new mongoose.Schema(
     topicHierarchyVersion: { type: Number, default: 0, select: false },
   },
   {
+    autoCreate: false,
+    autoIndex: false,
     timestamps: true,
     toJSON: { transform: removePasswordHash },
     toObject: { transform: removePasswordHash },

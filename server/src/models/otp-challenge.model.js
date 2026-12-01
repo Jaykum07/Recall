@@ -24,6 +24,8 @@ const otpChallengeSchema = new mongoose.Schema(
   },
   {
     timestamps: true,
+    autoCreate: false,
+    autoIndex: false,
     toJSON: { transform: hideChallenge },
     toObject: { transform: hideChallenge },
     collectionOptions: {

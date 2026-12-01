@@ -95,6 +95,16 @@ login to return a generic 500 response without a token.
 
 ## Run the project
 
+Use a transaction-capable MongoDB replica set and run the database provisioning
+command with a deployment identity before starting the applications:
+
+```sh
+npm run provision:database --prefix server
+```
+
+See the [backend README](server/README.md) for required permissions, existing-data
+checks, and the deployment sequence.
+
 Start both apps from the project root:
 
 ```sh

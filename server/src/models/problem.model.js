@@ -99,7 +99,7 @@ const problemSchema = new mongoose.Schema(
         },
       },
     },
-    { timestamps: true }
+    { timestamps: true, autoCreate: false, autoIndex: false }
   );
   
 const Problem = mongoose.model("Problem", problemSchema);

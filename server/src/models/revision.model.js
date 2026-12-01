@@ -113,8 +113,8 @@ const revisionSchema = new mongoose.Schema(
   },
   {
     timestamps: true,
-    autoCreate: true,
-    autoIndex: true,
+    autoCreate: false,
+    autoIndex: false,
     collectionOptions: { validator: collectionValidator },
   }
 );

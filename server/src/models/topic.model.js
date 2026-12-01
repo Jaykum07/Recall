@@ -35,7 +35,7 @@ const topicSchema = new mongoose.Schema(
       default: null,
     },
   },
-  { timestamps: true }
+  { timestamps: true, autoCreate: false, autoIndex: false }
 );
 
 topicSchema.pre("validate", function () {

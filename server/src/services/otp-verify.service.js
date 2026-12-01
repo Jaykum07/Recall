@@ -5,7 +5,6 @@ import { generateRegistrationProof, hashOtp, hashRegistrationProof } from "./otp
 
 export const verifyRegistrationOtp = async ({ email, code }) => {
   const { otpHmacSecret } = getOtpConfig();
-  await OtpChallenge.init();
   const challenge = await OtpChallenge.collection.findOne(
     { email }, { projection: { challengeId: 1, otpDigest: 1 } },
   );

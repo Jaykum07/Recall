@@ -35,7 +35,6 @@ export const registerUserService = async ({ name, email, password, registrationP
   const passwordHash = await bcrypt.hash(password, 12);
 
   try {
-    await Promise.all([User.init(), OtpChallenge.init()]);
     const session = await mongoose.startSession();
     try {
       return await session.withTransaction(async () => {

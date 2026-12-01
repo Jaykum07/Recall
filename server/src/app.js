@@ -7,6 +7,7 @@ import progressRouter from "./routes/progress.routes.js";
 import { errorMiddleware } from "./middleware/error.middleware.js";
 import { createApiCors } from "./middleware/cors.middleware.js";
 import authRouter from "./routes/auth.routes.js";
+import { requireDatabaseReadiness } from "./services/database-readiness.js";
 
 const app = express();
 
@@ -25,6 +26,15 @@ app.post(["/api/auth/login", "/api/auth/verification/verify"], (req, res, next) 
 app.use(express.json());
 
 app.use(logger);
+app.use("/api", (req, res, next) => {
+  if (!req.app.locals.requireDatabaseReadiness || req.path === "/health") return next();
+  try {
+    requireDatabaseReadiness();
+    return next();
+  } catch {
+    return res.status(503).json({ success: false, message: "Service unavailable", errors: null });
+  }
+});
 app.use("/api", healthRouter);
 app.use("/api/auth", authRouter);
 app.use("/api/problems", problemRouter);

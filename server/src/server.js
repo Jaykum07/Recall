@@ -2,7 +2,8 @@ import "dotenv/config";
 import mongoose from "mongoose";
 import app from "./app.js";
 import connectDB from "./config/database.js";
-import { verifyRateLimitReadiness, watchRateLimitReadiness } from "./services/rate-limit-readiness.js";
+import { verifyDatabaseReadiness, watchDatabaseReadiness } from "./services/database-readiness.js";
+import { watchRateLimitReadiness } from "./services/rate-limit-readiness.js";
 
 const PORT = process.env.PORT;
 
@@ -10,7 +11,9 @@ const startServer = async () => {
   try{
     await connectDB();
     watchRateLimitReadiness();
-    await verifyRateLimitReadiness();
+    watchDatabaseReadiness();
+    await verifyDatabaseReadiness();
+    app.locals.requireDatabaseReadiness = true;
     app.listen(PORT, () => {
       console.log(`Server running on port ${PORT}`);
     });
