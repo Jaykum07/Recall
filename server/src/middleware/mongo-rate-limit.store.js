@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { requireRateLimitReadiness } from "../services/rate-limit-readiness.js";
 
 export class MongoRateLimitStore {
   constructor(namespace) {
@@ -12,23 +13,8 @@ export class MongoRateLimitStore {
 
   async collection() {
     const connection = mongoose.connection;
-    if (connection.readyState !== 1 || !connection.db) {
-      throw new Error("Rate limit database unavailable");
-    }
-
-    const db = connection.db;
-    if (this.indexDatabase !== db) {
-      this.indexDatabase = db;
-      this.indexReady = db.collection("auth_rate_limits").createIndex(
-        { resetTime: 1 },
-        { expireAfterSeconds: 0 },
-      ).catch((error) => {
-        if (this.indexDatabase === db) this.indexDatabase = undefined;
-        throw error;
-      });
-    }
-    await this.indexReady;
-    return db.collection("auth_rate_limits");
+    requireRateLimitReadiness(connection);
+    return connection.db.collection("auth_rate_limits");
   }
 
   async increment(key) {

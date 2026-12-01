@@ -7,6 +7,7 @@
   "scripts": {
     "dev": "nodemon src/server.js",
     "start": "node src/server.js",
+    "provision:rate-limits": "node scripts/provision-rate-limit-indexes.js",
     "test": "node --test"
   },
   "author": "Jay Kumrawat",

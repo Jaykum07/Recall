@@ -7,16 +7,47 @@ import request from "supertest";
 import app from "../src/app.js";
 import { MongoRateLimitStore } from "../src/middleware/mongo-rate-limit.store.js";
 import { startTestMongoDB } from "./helpers/mongodb.js";
+import { provisionRateLimitIndexes } from "../src/services/rate-limit-indexes.js";
+import { invalidateRateLimitReadiness, verifyRateLimitReadiness } from "../src/services/rate-limit-readiness.js";
 
 test("MongoDB authentication rate limits are shared and fail closed", {
   skip: !process.env.MONGOD_BINARY && "Set MONGOD_BINARY to enable isolated MongoDB tests",
   timeout: 60000,
 }, async (t) => {
-  await startTestMongoDB(t, "recall_rate_limit_test");
+  const uri = await startTestMongoDB(t, "recall_rate_limit_test");
   const first = new MongoRateLimitStore("shared-test");
   const second = new MongoRateLimitStore("shared-test");
   const separate = new MongoRateLimitStore("other-test");
   for (const store of [first, second, separate]) store.init({ windowMs: 900000 });
+
+  await t.test("explicit provisioning is repeatable and readiness fails closed without the TTL index", async () => {
+    const collection = mongoose.connection.db.collection("auth_rate_limits");
+    await collection.dropIndex("resetTime_1");
+    invalidateRateLimitReadiness();
+    await assert.rejects(verifyRateLimitReadiness());
+    await assert.rejects(first.increment("missing-index"));
+    await request(app).post("/api/auth/login").send({}).expect(500);
+    await provisionRateLimitIndexes(mongoose.connection.db);
+    await provisionRateLimitIndexes(mongoose.connection.db);
+    await verifyRateLimitReadiness();
+    const indexes = await collection.indexes();
+    assert.ok(indexes.some((index) => index.name === "_id_"));
+    assert.ok(indexes.some((index) => index.key.resetTime === 1 && index.expireAfterSeconds === 0));
+  });
+
+  await t.test("runtime requests work when index creation is forbidden", async (runtimeTest) => {
+    const db = mongoose.connection.db;
+    const collection = db.collection("auth_rate_limits");
+    const forbidden = runtimeTest.mock.method(collection, "createIndex", async () => { throw new Error("DDL forbidden"); });
+    const getCollection = db.collection.bind(db);
+    runtimeTest.mock.method(db, "collection", (name, ...args) => name === "auth_rate_limits" ? collection : getCollection(name, ...args));
+    assert.equal((await first.increment("restricted-role")).totalHits, 1);
+    const instance = express();
+    instance.use(rateLimit({ windowMs: 900000, limit: 20, store: new MongoRateLimitStore("restricted-request") }));
+    instance.get("/", (req, res) => res.sendStatus(200));
+    await request(instance).get("/").expect(200);
+    assert.equal(forbidden.mock.callCount(), 0);
+  });
 
   await t.test("atomic increments are shared, namespaced, and reset on expiry", async () => {
     const increments = await Promise.all(
@@ -91,6 +122,20 @@ test("MongoDB authentication rate limits are shared and fail closed", {
       const res = await request(app).post(`/api/auth/${endpoint}`).send({}).expect(500);
       assert.deepEqual(res.body, { success: false, message: "Internal Server Error", errors: null });
     }
+  });
+
+  await t.test("reconnection requires read-only re-verification and performs no DDL", async (reconnectTest) => {
+    await mongoose.disconnect();
+    await assert.rejects(first.increment("reconnect"));
+    await mongoose.connect(uri);
+    const collection = mongoose.connection.db.collection("auth_rate_limits");
+    const forbidden = reconnectTest.mock.method(collection, "createIndex", async () => { throw new Error("DDL forbidden"); });
+    const db = mongoose.connection.db;
+    const getCollection = db.collection.bind(db);
+    reconnectTest.mock.method(db, "collection", (name, ...args) => name === "auth_rate_limits" ? collection : getCollection(name, ...args));
+    await verifyRateLimitReadiness();
+    assert.equal((await first.increment("reconnect")).totalHits, 1);
+    assert.equal(forbidden.mock.callCount(), 0);
   });
 
   await t.test("a disconnected database fails closed", async () => {

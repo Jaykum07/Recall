@@ -13,6 +13,7 @@ import User from "../src/models/user.model.js";
 import Problem from "../src/models/problem.model.js";
 import { authenticate } from "../src/middleware/auth.middleware.js";
 import { errorMiddleware } from "../src/middleware/error.middleware.js";
+import { verifyRateLimitReadiness } from "../src/services/rate-limit-readiness.js";
 
 // This test never reads MONGO_URI or .env. It starts its own local database.
 test("registration persists safely and enforces unique email in isolated MongoDB", {
@@ -37,6 +38,7 @@ test("registration persists safely and enforces unique email in isolated MongoDB
   // Reconnect so read-back does not depend on the original document instance.
   await mongoose.disconnect();
   await mongoose.connect(uri);
+  await verifyRateLimitReadiness();
   const normalRead = await User.findById(accountId);
   assert.ok(normalRead);
   assert.equal(normalRead.email, "jay@example.com");

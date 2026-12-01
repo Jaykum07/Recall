@@ -281,15 +281,36 @@ To run without automatic restarts:
 npm start --prefix server
 ```
 
-The server connects to MongoDB before listening on the configured port.
+Before starting a new deployment, provision the shared authentication rate-limit
+indexes using a deployment identity with permission to create the collection and
+indexes. Configure that process to connect to the same database as the backend:
+
+```sh
+npm run provision:rate-limits --prefix server
+```
+
+The command is repeatable and verifies the resulting indexes. Run it before
+starting or rolling out application instances; it is not run automatically.
+MongoDB creates the unique `_id_` index for counter keys. The required cleanup
+index is `{ resetTime: 1 }` with `expireAfterSeconds: 0`. The runtime identity
+needs `listIndexes` and permission to read, insert, update, and delete documents
+in `auth_rate_limits`. It does not need index-management permission for the
+rate-limit store. Other application collections may have additional permissions.
+
+Each server verifies the indexes before listening. A missing, incompatible, or
+unreadable index prevents startup. On database disconnection, cached readiness is
+invalidated; after reconnection the server rechecks index metadata without DDL.
+Rate-limited requests fail closed until that check succeeds. If verification
+fails, correct the deployment issue and restart the instance or reconnect to
+trigger another check. Cached readiness does not detect arbitrary external index
+changes while a connection stays active; coordinate index changes with all
+application instances and restart them after provisioning.
 
 Login and registration each allow 20 requests per IP per 15 minutes. Their
 separate counters use the existing MongoDB connection and are shared across
 backend instances using the same database. Expired windows reset on the next
 request, and a TTL index eventually removes expired counters. If the rate-limit
 store is unavailable, these requests fail closed with a generic 500 response.
-The database account needs permission to create the `auth_rate_limits` collection
-and its TTL index, and to read and write its counters.
 Express does not trust forwarded IP headers by default. A reverse-proxy deployment
 must explicitly configure its trusted proxies before using forwarded client IPs.
 

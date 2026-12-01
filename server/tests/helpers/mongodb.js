@@ -6,6 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import mongoose from "mongoose";
+import { provisionRateLimitIndexes } from "../../src/services/rate-limit-indexes.js";
+import { verifyRateLimitReadiness, watchRateLimitReadiness } from "../../src/services/rate-limit-readiness.js";
 
 // Each test owns a loopback-only process and directory. Never use MONGO_URI.
 export async function startTestMongoDB(t, databaseName) {
@@ -69,6 +71,9 @@ export async function startTestMongoDB(t, databaseName) {
         const hello = await admin.command({ hello: 1 });
         if (hello.isWritablePrimary && hello.setName === "recallTest") {
           await mongoose.connect(uri, { serverSelectionTimeoutMS: 5000 });
+          await provisionRateLimitIndexes(mongoose.connection.db);
+          watchRateLimitReadiness();
+          await verifyRateLimitReadiness();
           return uri;
         }
       } catch (error) {
