@@ -2,8 +2,9 @@ import mongoose from "mongoose";
 import Problem from "../models/problem.model.js";
 
 import Topic from "../models/topic.model.js";
+import { withHierarchyTransaction } from "./topic.service.js";
 
-async function assertOwnedTopicIds(topicIds, userId) {
+async function assertOwnedTopicIds(topicIds, userId, session) {
   if (!topicIds || topicIds.length === 0) return;
 
   const distinctIds = [...new Set(topicIds.map((id) => id.toString()))];
@@ -13,6 +14,7 @@ async function assertOwnedTopicIds(topicIds, userId) {
     userId,
   })
     .select("_id")
+    .session(session)
     .lean();
 
   if (ownedTopics.length !== distinctIds.length) {
@@ -20,9 +22,8 @@ async function assertOwnedTopicIds(topicIds, userId) {
   }
 }
 export const createProblemService = async (problemData, userId) => {
-  await assertOwnedTopicIds(problemData.problemInfo.topicIds, userId);
   try {
-    const problem = await Problem.create({
+    const document = {
       // Accept problem content only; ownership always comes from authentication.
       problemInfo: problemData.problemInfo,
       userId,
@@ -30,9 +31,15 @@ export const createProblemService = async (problemData, userId) => {
         ...problemData.userLearningInfo,
         confidence: 3,
       },
-    });
-
-    return problem;
+    };
+    if (problemData.problemInfo.topicIds?.length) {
+      return await withHierarchyTransaction(userId, async (session) => {
+        await assertOwnedTopicIds(problemData.problemInfo.topicIds, userId, session);
+        const [problem] = await Problem.create([document], { session });
+        return problem;
+      });
+    }
+    return await Problem.create(document);
   } catch (err) {
     console.log("Problem creation failed");
     throw err;
@@ -168,7 +175,6 @@ export const updateProblemService = async (id, data, userId) => {
 
     const topicIds = data.problemInfo?.topicIds;
     if (topicIds !== undefined) {
-      await assertOwnedTopicIds(topicIds, userId);
       updatedData["problemInfo.topicIds"] = topicIds;
     }
     const supportedFields = ["confidence", "whatILearned", "whatIStruggledWith", "mistake"];
@@ -185,23 +191,28 @@ export const updateProblemService = async (id, data, userId) => {
       throw error;
     }
 
-    const problemData = await Problem.findOneAndUpdate(
-      { _id: id, userId },
-      { $set: updatedData },
-      {
-        returnDocument: "after",
-        runValidators: true,
+    const update = async (session) => {
+      if (topicIds !== undefined) await assertOwnedTopicIds(topicIds, userId, session);
+      const problemData = await Problem.findOneAndUpdate(
+        { _id: id, userId },
+        { $set: updatedData },
+        {
+          returnDocument: "after",
+          runValidators: true,
+          session,
+        }
+      );
+
+      if (!problemData) {
+        const error = new Error("Problem not found");
+        error.statusCode = 404;
+        throw error;
       }
-    );
-
-    if (!problemData) {
-      const error = new Error("Problem not found");
-      error.statusCode = 404;
-
-      throw error;
-    }
-
-    return problemData;
+      return problemData;
+    };
+    return topicIds !== undefined
+      ? await withHierarchyTransaction(userId, update)
+      : await update(null);
   } catch (err) {
     throw err;
   }
