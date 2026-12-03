@@ -1,4 +1,4 @@
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { BrowserRouter, Route, Routes } from 'react-router-dom'
 import { AppLayout } from './components/layout/AppLayout'
 import { ModulePage, NotFoundPage } from './app/ModulePage'
 import { modules } from './app/modules'
@@ -12,6 +12,7 @@ import { TopicsPage } from './topics/TopicsPage'
 import { RevisionsPage } from './revisions/RevisionsPage'
 import { DashboardPage } from './dashboard/DashboardPage'
 import { ProgressPage } from './progress/ProgressPage'
+import { LandingPage } from './landing/LandingPage'
 
 export default function App() {
   return (
@@ -19,7 +20,7 @@ export default function App() {
       <Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
-        <Route path="/" element={<Navigate to="/dashboard" replace />} />
+        <Route path="/" element={<LandingPage />} />
         <Route element={<ProtectedRoute />}>
           <Route element={<AppLayout />}>
             <Route path="/problems" element={<ProblemsPage />} />
