@@ -1,7 +1,9 @@
 import dns from "node:dns";
 import mongoose from "mongoose";
 
-dns.setServers(["8.8.8.8", "8.8.4.4"]);
+if (process.env.LOCAL_MONGO_DNS_OVERRIDE === "true") {
+  dns.setServers(["8.8.8.8", "8.8.4.4"]);
+}
 
 const safeErrorNames = new Set([
   "MongoServerSelectionError",
@@ -40,7 +42,11 @@ const connectDB = async () => {
       event: "mongodb_connection_failed",
       errorName: safeErrorNames.has(error?.name) ? error.name : "UnknownError",
     };
-    if (Number.isSafeInteger(error?.code) && error.code >= 0 && error.code <= 2147483647) {
+    if (
+      Number.isSafeInteger(error?.code) &&
+      error.code >= 0 &&
+      error.code <= 2147483647
+    ) {
       diagnostic.code = error.code;
     }
     console.error(diagnostic);
